@@ -1,0 +1,10 @@
+build/
+*.o
+*.mod
+*.dat
+*.gif
+*.png
+convection_solver
+test_poisson_mms
+__pycache__/
+.DS_Store
