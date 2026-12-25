@@ -26,7 +26,7 @@ endif
 
 .PHONY: all test clean
 
-all: $(BUILDDIR)/convection_solver
+all: $(BUILDDIR)/convection_solver $(BUILDDIR)/potential_flow $(BUILDDIR)/stokes_convection
 
 $(BUILDDIR):
 	@mkdir -p $(BUILDDIR)
@@ -40,6 +40,18 @@ $(BUILDDIR)/main.o: src/main.f90 $(BUILDDIR)/convection_solver.o | $(BUILDDIR)
 $(BUILDDIR)/convection_solver: $(BUILDDIR)/convection_solver.o $(BUILDDIR)/main.o
 	$(FC) $^ -o $@ $(LDFLAGS)
 
+$(BUILDDIR)/potential_flow_main.o: src/potential_flow_main.f90 $(BUILDDIR)/convection_solver.o | $(BUILDDIR)
+	$(FC) $(FFLAGS) -c $< -o $@
+
+$(BUILDDIR)/potential_flow: $(BUILDDIR)/convection_solver.o $(BUILDDIR)/potential_flow_main.o
+	$(FC) $^ -o $@ $(LDFLAGS)
+
+$(BUILDDIR)/stokes_convection_main.o: src/stokes_convection_main.f90 $(BUILDDIR)/convection_solver.o | $(BUILDDIR)
+	$(FC) $(FFLAGS) -c $< -o $@
+
+$(BUILDDIR)/stokes_convection: $(BUILDDIR)/convection_solver.o $(BUILDDIR)/stokes_convection_main.o
+	$(FC) $^ -o $@ $(LDFLAGS)
+
 $(BUILDDIR)/test_poisson_mms.o: tests/test_poisson_mms.f90 $(BUILDDIR)/convection_solver.o | $(BUILDDIR)
 	$(FC) $(FFLAGS) -c $< -o $@
 
@@ -47,7 +59,7 @@ $(BUILDDIR)/test_poisson_mms: $(BUILDDIR)/convection_solver.o $(BUILDDIR)/test_p
 	$(FC) $^ -o $@ $(LDFLAGS)
 
 test: $(BUILDDIR)/test_poisson_mms
-	./$(BUILDDIR)/test_poisson_mms
+	$(abspath $(BUILDDIR)/test_poisson_mms)
 
 clean:
 	rm -rf $(BUILDDIR) *.dat *.gif mms_convergence.png dynamic_data/*.dat dynamic_data/*.gif

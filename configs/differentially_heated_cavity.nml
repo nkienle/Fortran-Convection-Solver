@@ -1,0 +1,24 @@
+&inputs
+  mode             = 'rayleigh_benard'
+  bc_type          = 'no_slip'
+  thermal_bc       = 'side_heated'
+  viscous_scheme   = 'explicit'
+  nx               = 65
+  ny               = 65
+  Pr               = 0.71
+  Ra               = 1.0e4
+  a_adv            = 0.3
+  a_dif            = 0.05
+  total_time       = 0.5
+  err              = 1.0e-5
+  Tinit            = 'linear'
+  use_enhanced     = .true.
+  mg_smoother      = 'rbgs_omp'
+  mg_restriction   = 'fullweight'
+  mg_omega         = 1.0
+  advection_scheme = 'upwind2'
+  time_scheme      = 'rk2'
+  snapshot_every   = 0
+  log_every        = 10
+  max_mg_cycles    = 500
+/

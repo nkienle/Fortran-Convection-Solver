@@ -60,10 +60,11 @@ program convection_lowprandtl
         end if
     end do
 
-    ! Synchronize streamfunction and velocity with final state before saving
+    ! Synchronize streamfunction, velocity, and wall vorticity with final state before saving
     if (solver%use_enhanced) then
         call solver%solve_poisson_parallel()
         call solver%calculate_velocity_parallel()
+        solver%Wnew = solver%Wold
     end if
 
     call solver%write_outputs()

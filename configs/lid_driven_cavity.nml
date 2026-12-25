@@ -6,7 +6,7 @@
   Re               = 100.0
   u_lid            = 1.0
   a_adv            = 0.3
-  a_dif            = 0.2
+  a_dif            = 0.05
   total_time       = 10.0
   err              = 1.0e-5
   use_enhanced     = .true.

@@ -60,6 +60,22 @@ program test_poisson_mms
     write(*, '(a)') '=== 4. Advection Operator Order (Upwind1 vs Upwind2) ==='
     call check_upwind_order(all_passed)
 
+    write(*, '(a)') ''
+    write(*, '(a)') '=== 5. Inhomogeneous Dirichlet Laplace (Potential Flow) ==='
+    call check_dirichlet_laplace(65, 65, all_passed)
+
+    write(*, '(a)') ''
+    write(*, '(a)') '=== 6. Helmholtz / Screened Poisson Convergence ==='
+    call check_helmholtz_mms(all_passed)
+
+    write(*, '(a)') ''
+    write(*, '(a)') '=== 7. Periodic-x Poisson MMS & Operator Order ==='
+    call check_periodic_x_mms(all_passed)
+
+    write(*, '(a)') ''
+    write(*, '(a)') '=== 8. Extended Thermal Boundary Conditions ==='
+    call check_thermal_bc(all_passed)
+
     if (.not. all_passed) then
         error stop 'One or more verification checks FAILED.'
     end if
@@ -257,5 +273,155 @@ contains
             passed = .false.
         end if
     end subroutine check_upwind_order
+
+    subroutine check_dirichlet_laplace(nx, ny, passed)
+        integer, intent(in) :: nx, ny
+        logical, intent(inout) :: passed
+        real(wp), allocatable :: u(:,:), u_ex(:,:), rhs(:,:)
+        type(mg_workspace) :: ws
+        real(wp) :: h, x, y, l2_err
+        integer :: i, j, cyc
+
+        h = 1.0_wp / real(ny - 1, wp)
+        allocate(u(nx, ny), u_ex(nx, ny), rhs(nx, ny))
+        rhs = 0.0_wp
+        u = 0.0_wp
+        do j = 1, ny
+            y = real(j - 1, wp) * h
+            do i = 1, nx
+                x = real(i - 1, wp) * h
+                u_ex(i, j) = 0.5_wp * (x * x - y * y)
+            end do
+        end do
+        u(1, :)  = u_ex(1, :)
+        u(nx, :) = u_ex(nx, :)
+        u(:, 1)  = u_ex(:, 1)
+        u(:, ny) = u_ex(:, ny)
+
+        call init_mg_workspace(ws, nx, ny)
+        call solve_poisson_dirichlet(u, rhs, h, ws, rel_tol, max_cycles, cyc)
+        call free_mg_workspace(ws)
+
+        l2_err = sqrt(sum((u - u_ex)**2) / real(nx * ny, wp))
+        write(*, '(a,i3,a,es11.4)') '  cycles=', cyc, '  L2_err=', l2_err
+        if (l2_err > 1.0e-8_wp .or. cyc >= max_cycles) then
+            write(*, '(a)') '  FAIL: Inhomogeneous Dirichlet Laplace solve exceeded tolerance.'
+            passed = .false.
+        end if
+        deallocate(u, u_ex, rhs)
+    end subroutine check_dirichlet_laplace
+
+    subroutine check_helmholtz_mms(passed)
+        logical, intent(inout) :: passed
+        integer, parameter :: n_list(2) = [33, 65]
+        real(wp), parameter :: c_diag = 25.0_wp
+        real(wp) :: errs(2), h, x, y, ord
+        integer :: cycs(2), idx, n, i, j
+        real(wp), allocatable :: u(:,:), u_ex(:,:), rhs(:,:)
+        type(mg_workspace) :: ws
+
+        do idx = 1, 2
+            n = n_list(idx)
+            h = 1.0_wp / real(n - 1, wp)
+            allocate(u(n, n), u_ex(n, n), rhs(n, n))
+            u = 0.0_wp
+            do j = 1, n
+                y = real(j - 1, wp) * h
+                do i = 1, n
+                    x = real(i - 1, wp) * h
+                    u_ex(i, j) = sin(pi * x) * sin(pi * y)
+                    rhs(i, j) = (-2.0_wp * pi * pi - c_diag) * u_ex(i, j)
+                end do
+            end do
+            call init_mg_workspace(ws, n, n)
+            call solve_helmholtz_parallel(u, rhs, h, c_diag, ws, rel_tol, max_cycles, cycs(idx))
+            call free_mg_workspace(ws)
+            errs(idx) = sqrt(sum((u - u_ex)**2) / real(n * n, wp))
+            deallocate(u, u_ex, rhs)
+        end do
+
+        ord = log(errs(1) / errs(2)) / log(2.0_wp)
+        write(*, '(a,i2,a,i2,a,es10.3,a,f6.3)') &
+            '  cycles(33,65)=', cycs(1), ',', cycs(2), '  L2(65)=', errs(2), '  order=', ord
+        if (ord < 1.9_wp .or. ord > 2.1_wp) then
+            write(*, '(a)') '  FAIL: Helmholtz MMS convergence did not achieve O(h^2).'
+            passed = .false.
+        end if
+    end subroutine check_helmholtz_mms
+
+    subroutine check_periodic_x_mms(passed)
+        logical, intent(inout) :: passed
+        integer, parameter :: n_list(2) = [33, 65]
+        real(wp) :: errs(2), h, x, y, ord, seam_diff
+        integer :: cycs(2), idx, n, i, j
+        real(wp), allocatable :: u(:,:), u_ex(:,:), rhs(:,:), lap(:,:)
+        type(mg_workspace) :: ws
+
+        seam_diff = 0.0_wp
+        do idx = 1, 2
+            n = n_list(idx)
+            h = 1.0_wp / real(n - 1, wp)
+            allocate(u(n, n), u_ex(n, n), rhs(n, n), lap(n, n))
+            u = 0.0_wp
+            do j = 1, n
+                y = real(j - 1, wp) * h
+                do i = 1, n
+                    x = real(i - 1, wp) * h
+                    ! Shifted phase so x=0 is non-zero and truly tests wrap-around coupling
+                    u_ex(i, j) = cos(2.0_wp * pi * x) * sin(pi * y)
+                    rhs(i, j) = -5.0_wp * pi * pi * u_ex(i, j)
+                end do
+            end do
+            call init_mg_workspace(ws, n, n)
+            call solve_helmholtz_parallel( &
+                u, rhs, h, 0.0_wp, ws, rel_tol, max_cycles, cycs(idx), periodic_x=.true.)
+            call free_mg_workspace(ws)
+            errs(idx) = sqrt(sum((u - u_ex)**2) / real(n * n, wp))
+            seam_diff = max(seam_diff, maxval(abs(u(1, :) - u(n, :))))
+            call calc_2dlaplacian_parallel(u_ex, n, n, h, h, lap, periodic_x=.true.)
+            seam_diff = max(seam_diff, maxval(abs(lap(1, :) - lap(n, :))))
+            deallocate(u, u_ex, rhs, lap)
+        end do
+
+        ord = log(errs(1) / errs(2)) / log(2.0_wp)
+        write(*, '(a,i2,a,i2,a,es10.3,a,f6.3,a,es9.2)') &
+            '  cycles(33,65)=', cycs(1), ',', cycs(2), '  L2(65)=', errs(2), &
+            '  order=', ord, '  seam_diff=', seam_diff
+        if (ord < 1.9_wp .or. ord > 2.1_wp .or. seam_diff > 1.0e-12_wp) then
+            write(*, '(a)') '  FAIL: Periodic-x MMS check failed.'
+            passed = .false.
+        end if
+    end subroutine check_periodic_x_mms
+
+    subroutine check_thermal_bc(passed)
+        logical, intent(inout) :: passed
+        integer, parameter :: nx = 9, ny = 9
+        real(wp) :: T(nx, ny), err_bc
+        integer :: i, j
+
+        do j = 1, ny
+            do i = 1, nx
+                T(i, j) = real(i + 10 * j, wp)
+            end do
+        end do
+        call enforce_thermal_bc(T, nx, ny, 'side_heated')
+        err_bc = max(maxval(abs(T(1, :) - 1.0_wp)), maxval(abs(T(nx, :))))
+        err_bc = max(err_bc, maxval(abs(T(:, 1) - T(:, 2))), maxval(abs(T(:, ny) - T(:, ny - 1))))
+
+        do j = 1, ny
+            do i = 1, nx
+                T(i, j) = real(i + 10 * j, wp)
+            end do
+        end do
+        call enforce_thermal_bc(T, nx, ny, 'rayleigh_benard', periodic_x=.true.)
+        err_bc = max(err_bc, maxval(abs(T(:, 1) - 1.0_wp)), maxval(abs(T(:, ny))))
+        err_bc = max(err_bc, maxval(abs(T(1, :) - T(nx, :))))
+
+        write(*, '(a,es10.2)') '  max BC error=', err_bc
+        if (err_bc > 1.0e-14_wp) then
+            write(*, '(a)') '  FAIL: Extended thermal BC check failed.'
+            passed = .false.
+        end if
+    end subroutine check_thermal_bc
 
 end program test_poisson_mms
