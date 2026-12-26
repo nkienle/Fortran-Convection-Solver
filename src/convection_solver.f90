@@ -56,8 +56,8 @@ module convection_solver
 
         ! output
         integer :: log_every = 1                            ! write vmax_t.dat every N steps
-        integer :: snapshot_every = 0                       ! save T snapshot every N steps (0 = off)
-        character(len=256) :: snapshot_dir = 'dynamic_data' ! directory in which T snapshots are stored
+        integer :: snapshot_every = 0                       ! save T and S snapshots every N steps (0 = off)
+        character(len=256) :: snapshot_dir = 'dynamic_data' ! directory in which snapshots are stored
         integer, private :: vmax_unit = -1                  ! file number for vmax_t.dat (-1 if closed)
 
         ! arrays for state and related derivatives
@@ -390,10 +390,11 @@ contains
     subroutine write_snapshot(this, step)
         class(ConvectionSolver2D), intent(in) :: this
         integer, intent(in) :: step
-        character(len=320) :: fname
+        character(len=10) :: suffix
 
-        write(fname, '(a, "/T_", i6.6, ".dat")') trim(this%snapshot_dir), step
-        call write_field(trim(fname), this%T)
+        write(suffix, '(i6.6, ".dat")') step
+        call write_field(trim(this%snapshot_dir) // '/T_' // suffix, this%T)
+        call write_field(trim(this%snapshot_dir) // '/S_' // suffix, this%S)
 
     end subroutine write_snapshot
 

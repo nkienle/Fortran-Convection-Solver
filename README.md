@@ -31,8 +31,8 @@ The separate program `stokes_convection` uses the same module for infinite $Pr$,
 │   └── stokes_convection_main.f90  # Infinite-Pr convection
 ├── tests/test_poisson_mms.f90      # Checks against exact solutions and linear theory
 ├── configs/                        # One input file per test case
-├── runs/                           # Result plots and gifs for each test case                                
-├── Summary.pdf                      # Equations, numerics, settings and results
+├── runs/                           # Result plots and gifs for each test case
+├── Summary.pdf                     # Equations, numerics, settings and results
 ├── scripts/diagnostics.py          # Prints Nusselt number and velocities for comparison
 ├── scripts/scaling.py              # Times the parallel test case with 1, 2 and 4 threads
 └── scripts/plot.py                 # Plots fields, animates snapshots, plots Poisson convergence
@@ -58,7 +58,7 @@ python3 ../../scripts/plot.py movie             # temperature.gif, needs snapsho
 
 The two `infinite_prandtl` files should use the program `stokes_convection` instead, which reads `buoyancy` as Ra and only takes forward Euler steps.
 
-Settings are read from the `&inputs` list in the given file (default `parameters.nml`), incomplete inputs keep default values.
+Settings are read from the `&inputs` list in the given file (default `parameters.nml`), and settings left out keep their default values.
 
 Set `OMP_NUM_THREADS` to the number of performance cores. Grids up to 32768 points use one thread. Halving the grid spacing makes a run 8 to 16 times longer.
 

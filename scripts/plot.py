@@ -1,7 +1,7 @@
 """Plots solver output. Run in the directory with the .dat files:
 
     python3 scripts/plot.py            final T, W, S and vmax(t)  -> fields.png
-    python3 scripts/plot.py movie      T snapshots                -> temperature.gif
+    python3 scripts/plot.py movie      T and S snapshots          -> temperature.gif
     python3 scripts/plot.py mms        Poisson convergence        -> mms_convergence.png
 """
 import sys
@@ -25,8 +25,23 @@ def contours(ax, f, levels):
     return filled
 
 
+def arrows(ax, S):
+    """Velocity vx = dS/dy, vy = -dS/dx, about 8 arrows per unit length.
+
+    Length 1/8 is the median over time of the largest speed, so that a fast start does not shrink all later arrows.
+    """
+    h = 1 / (len(S) - 1)
+    dSdy, dSdx = np.gradient(S, h)
+    step = max(1, (len(S) - 1) // 8)
+    j, i = np.mgrid[step // 2:S.shape[0]:step, step // 2:S.shape[1]:step]
+    typical = np.median(np.loadtxt("vmax_t.dat", ndmin=2)[:, 1]) or 1
+    ax.quiver(i * h, j * h, dSdy[j, i], -dSdx[j, i], angles="xy", scale_units="xy", scale=8 * typical,
+              units="y", width=0.01, color="white", edgecolor="black", linewidth=0.4)
+
+
 def plot_fields():
-    ny, nx = np.loadtxt("S.dat").shape
+    S = np.loadtxt("S.dat")
+    ny, nx = S.shape
     layout = dict(nrows=4, figsize=(9, 12)) if nx > 1.5 * ny else dict(nrows=2, ncols=2, figsize=(10, 9))
     fig, axes = plt.subplots(**layout, constrained_layout=True)
     axes = axes.flat
@@ -34,6 +49,8 @@ def plot_fields():
         f = np.loadtxt(file)
         top = 1 if name == "T" else np.abs(f).max() or 1
         fig.colorbar(contours(ax, f, np.linspace(0 if name == "T" else -top, top, 21)), ax=ax, label=name)
+        if name != "W":
+            arrows(ax, S)
     axes[3].plot(*np.loadtxt("vmax_t.dat", ndmin=2).T)
     axes[3].set_xlabel("time")
     axes[3].set_ylabel("largest speed")
@@ -51,7 +68,9 @@ def plot_movie():
     def draw_frame(file):
         ax.clear()
         ax.set_title(f"T, step {int(file.stem[2:])}")
-        return contours(ax, np.loadtxt(file), np.linspace(0, 1, 21))
+        filled = contours(ax, np.loadtxt(file), np.linspace(0, 1, 21))
+        arrows(ax, np.loadtxt(file.with_name(file.name.replace("T_", "S_"))))
+        return filled
 
     fig.colorbar(draw_frame(files[0]), ax=ax)
     FuncAnimation(fig, draw_frame, frames=files).save("temperature.gif", writer=PillowWriter(fps=10))
