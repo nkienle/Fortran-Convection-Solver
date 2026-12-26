@@ -1,0 +1,7 @@
+end time                0.5
+largest interior speed  69.095
+rms velocity            42.829
+vx on x = L/2           -61.1912 to 61.1912
+vy on y = 1/2           -68.7672 to 68.7672
+Nusselt number, bottom  4.9259
+Nusselt number, mean    4.9259 over 79 snapshots

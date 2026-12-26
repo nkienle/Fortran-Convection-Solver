@@ -1,11 +1,8 @@
 build/
-runs/
 *.o
 *.mod
 *.dat
-*.gif
-*.png
-!docs/*.png
+*.log
 convection_solver
 test_poisson_mms
 __pycache__/

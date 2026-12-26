@@ -1,0 +1,6 @@
+end time                0.2
+largest interior speed  219.91
+rms velocity            70.724
+vx on x = L/2           -65.6098 to 65.6098
+vy on y = 1/2           -219.7285 to 219.7285
+Nusselt number, left    8.9089

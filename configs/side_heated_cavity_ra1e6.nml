@@ -11,5 +11,6 @@
   total_time       = 0.2
   err              = 1.0e-5
   Tinit            = 'linear'
+  snapshot_every   = 200
   log_every        = 20
 /

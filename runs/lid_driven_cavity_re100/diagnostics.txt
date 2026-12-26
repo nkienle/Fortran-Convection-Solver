@@ -1,0 +1,5 @@
+end time                20
+largest interior speed  0.90528
+rms velocity            0.26273
+vx on x = L/2           -0.2146 to 1.0012
+vy on y = 1/2           -0.2533 to 0.1800
