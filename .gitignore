@@ -3,6 +3,7 @@ build/
 *.mod
 *.dat
 *.log
+*.tex
 convection_solver
 test_poisson_mms
 __pycache__/

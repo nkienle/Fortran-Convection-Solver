@@ -1,47 +1,24 @@
 # 2D Convection & Multigrid Solver (Fortran + OpenMP)
 
-A 2D incompressible flow solver in vorticity–streamfunction form, with a multigrid Poisson/Helmholtz solver, upwind advection, Euler/RK2/RK4 time stepping, optional implicit viscosity and simple OpenMP parallelization.
+A 2D incompressible flow solver in vorticity–streamfunction form, with a multigrid Poisson/Helmholtz solver, upwind advection, Euler/RK2/RK4 time stepping, optional implicit viscosity and simple OpenMP parallelization. This project is an expansion of a homework code base built throughout the ETH Zürich course "Numerical Modelling in Fortran" by Prof. Paul Tackley. Additions include higher-order methods, parallelism, tests and more general boundary conditions.
 
 ![Temperature gif for free-slip Rayleigh-Benard](runs/rayleigh_benard_freeslip/temperature.gif)
-
-## Results
-
-Each test case has its own input file in `configs/`, with the reference values at the top.
-
-| Input file | Problem | Quantity | Solver | Reference |
-|---|---|---|---|---|
-| `rayleigh_benard_freeslip` | Ra = 1e5, Pr = 1, free-slip box | Nu, rms velocity | 11.90, 213.9 | 11.74, 213.7 [1] |
-| `rayleigh_benard_periodic` | Ra = 1e4, Pr = 1, periodic sides | Nu, rms velocity | 5.04, 43.85 | 4.99, 43.87 [1] |
-| `rayleigh_benard_noslip` | Ra = 1e5, Pr = 0.71, no-slip box | Nu, largest $v_x$, $v_y$ | 3.91, 91.8, 100.0 | 3.91, 91.8, 100.1 [2] |
-| `low_prandtl_steady` | Ra = 1e4, Pr = 0.1, free-slip box | Nu, rms velocity | 5.12, 1.405 | 5.07, 1.404 [1] |
-| `low_prandtl_unsteady` | Ra = 1e6, Pr = 0.025, no-slip box | mean Nu | 5.6 (6.3 on 257²) | 6.28 [3] |
-| `high_prandtl` | Ra = 1e4, Pr = 100, implicit viscosity | Nu, rms velocity | 4.92, 42.82 | 4.88, 42.85 [1] |
-| `infinite_prandtl_1a` | Ra = 1e4, no inertia | Nu, rms velocity | 4.93, 42.83 | 4.88, 42.87 [4] |
-| `infinite_prandtl_1b` | Ra = 1e5, no inertia | Nu, rms velocity | 10.65, 193.3 | 10.54, 193.2 [4] |
-| `side_heated_cavity_ra1e4` | Ra = 1e4, Pr = 0.71 | Nu, largest $v_x$, $v_y$ | 2.25, 16.19, 19.56 | 2.24, 16.18, 19.62 [5] |
-| `side_heated_cavity_ra1e6` | Ra = 1e6, Pr = 0.71 | Nu, largest $v_x$, $v_y$ | 8.91, 65.61, 219.7 | 8.80, 64.63, 219.4 [5] |
-| `lid_driven_cavity_re100` | Re = 100 | smallest $v_x$ | -0.215 | -0.211 [6] |
-| `lid_driven_cavity_re1000` | Re = 1000 | smallest $v_x$ | -0.388 | -0.383 [6] |
-
-Nu is the Nusselt number. Velocities are taken on the centre lines of the box. Grids have 65 or 129 points across the height.
-
-The Poisson solver is second-order accurate and needs 7 V-cycles for a relative residual of 1e-10, from 17² to 257² points.
 
 ## Equations
 
 The solver class `ConvectionSolver2D` advances the general system
 
-$$\frac{\partial W}{\partial t} + \mathbf{v}\cdot\nabla W = \nu\,\nabla^2 W - \beta\,\frac{\partial T}{\partial x}, \qquad \frac{\partial T}{\partial t} + \mathbf{v}\cdot\nabla T = \kappa\,\nabla^2 T, \qquad \nabla^2 S = W,$$
+$$\frac{\partial W}{\partial t} + \mathbf{v}\cdot\nabla W = \nu\nabla^2 W - \beta\frac{\partial T}{\partial x}, \qquad \frac{\partial T}{\partial t} + \mathbf{v}\cdot\nabla T = \kappa\nabla^2 T, \qquad \nabla^2 S = W,$$
 
 with $v_x = \partial S/\partial y$, $v_y = -\partial S/\partial x$. Note the sign: $W = -\omega$, where $\omega$ is the usual vorticity. A new problem mostly needs only new coefficients and boundary conditions:
 
 | Problem | `nu` | `kappa` | `buoyancy` | Other settings |
 |---|---|---|---|---|
-| Rayleigh–Bénard convection | $Pr$ | 1 | $Pr\,Ra$ | `bc_type` |
-| Side-heated cavity | $Pr$ | 1 | $Pr\,Ra$ | `bc_type = 'no_slip'`, `thermal_bc = 'side_heated'` |
+| Rayleigh–Bénard convection | $Pr$ | 1 | $PrRa$ | `bc_type` |
+| Side-heated cavity | $Pr$ | 1 | $PrRa$ | `bc_type = 'no_slip'`, `thermal_bc = 'side_heated'` |
 | Lid-driven cavity | $1/Re$ | – | 0 | `bc_type = 'no_slip'`, `u_lid = 1`, `solve_T = .false.` |
 
-The separate program `stokes_convection` uses the same module for infinite $Pr$, where $\nabla^2 W = Ra\,\partial T/\partial x$ replaces the vorticity equation.
+The separate program `stokes_convection` uses the same module for infinite $Pr$, where $\nabla^2 W = Ra\partial T/\partial x$ replaces the vorticity equation.
 
 ## Repository Structure
 
@@ -53,7 +30,7 @@ The separate program `stokes_convection` uses the same module for infinite $Pr$,
 ├── tests/test_poisson_mms.f90      # Checks against exact solutions and linear theory
 ├── configs/                        # One input file per test case
 ├── runs/                           # Result plots and gifs for each test case                                
-├── Manual.tex                      # Equations, numerics, settings and results
+├── Summary.pdf                      # Equations, numerics, settings and results
 ├── scripts/diagnostics.py          # Prints Nusselt number and velocities for comparison
 └── scripts/plot.py                 # Plots fields, animates snapshots, plots Poisson convergence
 ```
@@ -78,7 +55,7 @@ python3 ../../scripts/plot.py movie             # temperature.gif, needs snapsho
 
 The two `infinite_prandtl` files should use the program `stokes_convection` instead, which reads `buoyancy` as Ra and only takes forward Euler steps.
 
-Settings are read from the `&inputs` list in the given file (default `parameters.nml`), incomplete inputs keep defaut values.
+Settings are read from the `&inputs` list in the given file (default `parameters.nml`), incomplete inputs keep default values.
 
 Set `OMP_NUM_THREADS` to the number of performance cores. Grids up to 32768 points use one thread. Halving the grid spacing makes a run 8 to 16 times longer.
 
@@ -96,6 +73,29 @@ Implicit viscosity (`viscous_scheme = 'implicit'`, for large $\nu$) needs `time_
 6. the side-heated and lid-driven cavities against published results.
 
 It also writes `mms_results.dat` for `scripts/plot.py mms`.
+
+## Results
+
+Each test case has its own input file in `configs/`, with the reference values at the top.
+
+| Input file | Problem | Quantity | Solver | Reference |
+|---|---|---|---|---|
+| `rayleigh_benard_freeslip` | Ra = 1e5, Pr = 1, free-slip box | Nu, rms velocity | 11.90, 213.9 | 11.74, 213.7 [1] |
+| `rayleigh_benard_periodic` | Ra = 1e4, Pr = 1, periodic sides | Nu, rms velocity | 5.04, 43.85 | 4.99, 43.87 [1] |
+| `rayleigh_benard_noslip` | Ra = 1e5, Pr = 0.71, no-slip box | Nu, largest $v_x$, $v_y$ | 3.91, 91.8, 100.0 | 3.91, 91.8, 100.1 [2] |
+| `low_prandtl_steady` | Ra = 1e4, Pr = 0.1, free-slip box | Nu, rms velocity | 5.12, 1.405 | 5.07, 1.404 [1] |
+| `low_prandtl_unsteady` | Ra = 1e6, Pr = 0.025, no-slip box | mean Nu | 5.6 (6.3 on 257²) | 6.28 [3] |
+| `high_prandtl` | Ra = 1e4, Pr = 100, implicit viscosity | Nu, rms velocity | 4.92, 42.82 | 4.88, 42.85 [1] |
+| `infinite_prandtl_1a` | Ra = 1e4, no inertia | Nu, rms velocity | 4.93, 42.83 | 4.88, 42.87 [4] |
+| `infinite_prandtl_1b` | Ra = 1e5, no inertia | Nu, rms velocity | 10.65, 193.3 | 10.54, 193.2 [4] |
+| `side_heated_cavity_ra1e4` | Ra = 1e4, Pr = 0.71 | Nu, largest $v_x$, $v_y$ | 2.25, 16.19, 19.56 | 2.24, 16.18, 19.62 [5] |
+| `side_heated_cavity_ra1e6` | Ra = 1e6, Pr = 0.71 | Nu, largest $v_x$, $v_y$ | 8.91, 65.61, 219.7 | 8.80, 64.63, 219.4 [5] |
+| `lid_driven_cavity_re100` | Re = 100 | smallest $v_x$ | -0.215 | -0.211 [6] |
+| `lid_driven_cavity_re1000` | Re = 1000 | smallest $v_x$ | -0.388 | -0.383 [6] |
+
+Nu is the Nusselt number. Velocities are taken on the centre lines of the box. Grids have 65 or 129 points across the height.
+
+The Poisson solver is second-order accurate and needs 7 V-cycles for a relative residual of 1e-10, from 17² to 257² points.
 
 ## References
 

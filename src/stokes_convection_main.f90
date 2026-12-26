@@ -1,5 +1,5 @@
 program stokes_convection
-    ! Infinite-Prandtl (Stokes / mantle) convection built from the solver's own pieces:
+    ! Infinite-Prandtl (Stokes / mantle) convection built from existing functions:
     !     laplacian(W) = Ra * dT/dx,   laplacian(S) = W,   dT/dt + v.grad(T) = kappa * laplacian(T)
     ! Without inertia W follows T instantly, so only T is stepped in time (forward Euler).
     ! Ra is read as 'buoyancy'. Needs W = 0 on the walls, i.e. free-slip.
