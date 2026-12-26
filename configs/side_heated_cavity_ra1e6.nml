@@ -1,0 +1,15 @@
+! Side-heated square cavity with no-slip walls, Pr = 0.71 (air)
+! Reference: de Vahl Davis (1983)
+!   Ra = 1e6:  Nusselt number 8.800, largest vx on x = L/2  64.63, largest vy on y = 1/2  219.36
+&inputs
+  bc_type          = 'no_slip'
+  thermal_bc       = 'side_heated'
+  nx               = 129
+  ny               = 129
+  nu               = 0.71      ! Pr
+  buoyancy         = 7.1e5     ! Pr*Ra
+  total_time       = 0.2
+  err              = 1.0e-5
+  Tinit            = 'linear'
+  log_every        = 20
+/

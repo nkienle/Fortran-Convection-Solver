@@ -1,4 +1,6 @@
 """Prints numbers to compare with reference values. Run in the directory with the .dat files."""
+from pathlib import Path
+
 import numpy as np
 
 S = np.loadtxt("S.dat")  # rows are y, columns are x
@@ -28,5 +30,11 @@ print(f"vx on x = L/2           {vx[:, nx // 2].min():.4f} to {vx[:, nx // 2].ma
 print(f"vy on y = 1/2           {vy[ny // 2].min():.4f} to {vy[ny // 2].max():.4f}")
 if np.all(T[0] == 1):
     print(f"Nusselt number, bottom  {nusselt(T[0], T[1], T[2]):.4f}")
+    # unsteady flow: average over both walls and the second half of the snapshots
+    files = sorted(Path("dynamic_data").glob("T_*.dat"))
+    late = [np.loadtxt(f) for f in files[len(files) // 2:]]
+    if late:
+        fluxes = [(nusselt(t[0], t[1], t[2]) - nusselt(t[-1], t[-2], t[-3])) / 2 for t in late]
+        print(f"Nusselt number, mean    {np.mean(fluxes):.4f} over {len(late)} snapshots")
 elif np.all(T[:, 0] == 1):
     print(f"Nusselt number, left    {nusselt(T[:, 0], T[:, 1], T[:, 2]):.4f}")

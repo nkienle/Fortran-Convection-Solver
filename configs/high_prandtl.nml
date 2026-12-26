@@ -1,0 +1,16 @@
+! High Prandtl number: one steady roll between free-slip walls, Pr = 100, with implicit viscosity
+! Reference: Wen et al. (2020), Tables S2 and S3, Gamma = 2
+!   Ra = 1e4:  Nusselt number 4.881, rms velocity 42.85
+&inputs
+  bc_type          = 'free_slip'
+  viscous_scheme   = 'implicit'
+  time_scheme      = 'euler'
+  nx               = 65
+  ny               = 65
+  nu               = 100.0     ! Pr
+  buoyancy         = 1.0e6     ! Pr*Ra
+  total_time       = 0.5
+  err              = 1.0e-5
+  Tinit            = 'linear'
+  log_every        = 20
+/

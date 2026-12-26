@@ -1,0 +1,15 @@
+! Lid-driven square cavity
+! Reference: Ghia et al. (1982), Table I
+!   Re = 100:  smallest vx on x = L/2  -0.2109
+&inputs
+  bc_type          = 'no_slip'
+  u_lid            = 1.0
+  solve_T          = .false.
+  buoyancy         = 0.0
+  nx               = 65
+  ny               = 65
+  nu               = 0.01      ! 1/Re
+  total_time       = 20.0
+  err              = 1.0e-5
+  log_every        = 20
+/

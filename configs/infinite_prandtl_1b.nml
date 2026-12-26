@@ -1,0 +1,12 @@
+! Infinite Prandtl number: one steady roll between free-slip walls. Run with stokes_convection
+! Reference: Blankenbach et al. (1989), case 1b
+!   Ra = 1e5:  Nusselt number 10.535, rms velocity 193.215
+&inputs
+  nx               = 129
+  ny               = 129
+  buoyancy         = 1.0e5     ! Ra
+  total_time       = 0.2
+  err              = 1.0e-5
+  Tinit            = 'linear'
+  log_every        = 50
+/

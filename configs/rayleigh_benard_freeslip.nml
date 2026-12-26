@@ -1,0 +1,15 @@
+! Rayleigh-Benard convection: one steady roll between free-slip walls, Pr = 1
+! Reference: Wen et al. (2020), Tables S2 and S3 (their Gamma = 2 is a pair of rolls)
+!   Ra = 1e5:  Nusselt number 11.736, rms velocity 213.7
+! Same roll, other Ra (set buoyancy):  1e4: 4.988, 43.87   1e6: 26.293, 992.7
+&inputs
+  bc_type          = 'free_slip'
+  nx               = 129
+  ny               = 129
+  nu               = 1.0       ! Pr
+  buoyancy         = 1.0e5     ! Pr*Ra
+  total_time       = 0.4
+  err              = 1.0e-4
+  Tinit            = 'linear'
+  log_every        = 20
+/

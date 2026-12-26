@@ -1,17 +1,15 @@
-! Rayleigh-Benard convection between no-slip walls, Pr = 0.71 (air), Ra = 1e5
+! Rayleigh-Benard convection: square box with no-slip walls, Pr = 0.71 (air)
+! Reference: Ouertatani et al. (2008), Table 5 (velocities multiplied by sqrt(Ra*Pr) to match our units)
+!   Ra = 1e5:  Nusselt number 3.910, largest vx on x = L/2  91.75, largest vy on y = 1/2  100.11
+! Other Ra (set buoyancy):  1e4: 2.158, 21.26, 22.22   1e6: 6.309, 312.5, 342.1
 &inputs
   bc_type          = 'no_slip'
   nx               = 129
-  ny               = 33
+  ny               = 129
   nu               = 0.71      ! Pr
   buoyancy         = 7.1e4     ! Pr*Ra
-  a_adv            = 0.3
-  a_dif            = 0.2
-  total_time       = 0.2
+  total_time       = 0.5
   err              = 1.0e-4
-  Tinit            = 'cosine'
-  advection_scheme = 'upwind2'
-  time_scheme      = 'rk2'
-  snapshot_every   = 100
-  log_every        = 1
+  Tinit            = 'linear'
+  log_every        = 20
 /

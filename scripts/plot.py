@@ -26,7 +26,10 @@ def contours(ax, f, levels):
 
 
 def plot_fields():
-    fig, axes = plt.subplots(4, 1, figsize=(9, 12), constrained_layout=True)
+    ny, nx = np.loadtxt("S.dat").shape
+    layout = dict(nrows=4, figsize=(9, 12)) if nx > 1.5 * ny else dict(nrows=2, ncols=2, figsize=(10, 9))
+    fig, axes = plt.subplots(**layout, constrained_layout=True)
+    axes = axes.flat
     for ax, name, file in zip(axes, "TWS", ("Tfinal.dat", "Wfinal.dat", "S.dat")):
         f = np.loadtxt(file)
         top = 1 if name == "T" else np.abs(f).max() or 1
@@ -42,7 +45,8 @@ def plot_movie():
     files = sorted(Path("dynamic_data").glob("T_*.dat"))
     if not files:
         sys.exit("No snapshots in dynamic_data/, set snapshot_every > 0")
-    fig, ax = plt.subplots(figsize=(10, 4), constrained_layout=True)
+    ny, nx = np.loadtxt(files[0]).shape
+    fig, ax = plt.subplots(figsize=(2 + 4 * nx / ny, 4), constrained_layout=True)
 
     def draw_frame(file):
         ax.clear()

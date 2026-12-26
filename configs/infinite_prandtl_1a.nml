@@ -1,5 +1,6 @@
-! For the program stokes_convection. Benchmark case 1a of Blankenbach et al. (1989), steady state:
-! Nusselt number 4.884, rms velocity 42.86
+! Infinite Prandtl number: one steady roll between free-slip walls. Run with stokes_convection
+! Reference: Blankenbach et al. (1989), case 1a
+!   Ra = 1e4:  Nusselt number 4.884, rms velocity 42.865
 &inputs
   nx               = 65
   ny               = 65
@@ -7,6 +8,5 @@
   total_time       = 0.5
   err              = 1.0e-5
   Tinit            = 'linear'
-  advection_scheme = 'upwind2'
   log_every        = 50
 /

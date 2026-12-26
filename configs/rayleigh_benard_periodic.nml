@@ -1,19 +1,14 @@
-! Rayleigh-Benard convection with periodic sides, Pr = 1, Ra = 1e5
+! Rayleigh-Benard convection: four steady rolls with periodic sides, free-slip top and bottom, Pr = 1
+! Reference: Wen et al. (2020), Tables S2 and S3, Gamma = 2
+!   Ra = 1e4:  Nusselt number 4.988, rms velocity 43.87
 &inputs
   bc_type          = 'periodic_x'
-  thermal_bc       = 'rayleigh_benard'
-  viscous_scheme   = 'explicit'
-  nx               = 129
-  ny               = 33
+  nx               = 257
+  ny               = 65
   nu               = 1.0       ! Pr
-  buoyancy         = 1.0e5     ! Pr*Ra
-  a_adv            = 0.4
-  a_dif            = 0.2
-  total_time       = 0.1
+  buoyancy         = 1.0e4     ! Pr*Ra
+  total_time       = 0.5
   err              = 1.0e-4
   Tinit            = 'cosine'
-  advection_scheme = 'upwind2'
-  time_scheme      = 'rk2'
-  snapshot_every   = 0
-  log_every        = 5
+  log_every        = 20
 /

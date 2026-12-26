@@ -1,0 +1,16 @@
+! Low Prandtl number: unsteady flow in a square box with no-slip walls, Pr = 0.025 (mercury), Ra = 1e6
+! Reference: Xu, Shi and Xi (2019), Table II, 769 x 769 points
+!   Nusselt number 6.28, averaged over time (diagnostics.py averages the later half of the snapshots)
+! This file gives 5.6. For 6.3 use nx = ny = 257, a_adv = 0.5, a_dif = 0.25, total_time = 80 (4 minutes on 4 cores)
+&inputs
+  bc_type          = 'no_slip'
+  nx               = 129
+  ny               = 129
+  nu               = 1.581139e-4  ! sqrt(Pr/Ra)
+  kappa            = 6.324555e-3  ! 1/sqrt(Ra*Pr)
+  buoyancy         = 1.0
+  total_time       = 200.0
+  Tinit            = 'linear'
+  snapshot_every   = 1000
+  log_every        = 20
+/

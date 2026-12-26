@@ -1,0 +1,15 @@
+! Low Prandtl number: one steady roll between free-slip walls, Pr = 0.1, Ra = 1e4
+! Reference: Wen et al. (2020), Tables S2 and S3, Gamma = 2
+!   Nusselt number 5.071, rms velocity 1.404 (their Peclet number 44.40 times kappa)
+&inputs
+  bc_type          = 'free_slip'
+  nx               = 65
+  ny               = 65
+  nu               = 3.162278e-3  ! sqrt(Pr/Ra)
+  kappa            = 3.162278e-2  ! 1/sqrt(Ra*Pr)
+  buoyancy         = 1.0
+  total_time       = 120.0
+  err              = 1.0e-4
+  Tinit            = 'linear'
+  log_every        = 20
+/
