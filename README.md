@@ -1,6 +1,6 @@
 # 2D Convection & Multigrid Solver (Fortran + OpenMP)
 
-A 2D incompressible flow solver in vorticity–streamfunction form, with a multigrid Poisson/Helmholtz solver, upwind advection, Euler/RK2/RK4 time stepping, optional implicit viscosity and OpenMP parallelization.
+A 2D incompressible flow solver in vorticity–streamfunction form, with a multigrid Poisson/Helmholtz solver, upwind advection, Euler/RK2/RK4 time stepping, optional implicit viscosity and simple OpenMP parallelization.
 
 ![Temperature, vorticity, streamfunction and largest speed of unsteady low-Prandtl-number convection](runs/low_prandtl_unsteady/temperature.gif)
 
@@ -54,8 +54,8 @@ The separate program `stokes_convection` uses the same module for infinite $Pr$,
 │   └── stokes_convection_main.f90  # Infinite-Pr convection
 ├── tests/test_poisson_mms.f90      # Checks against exact solutions and linear theory
 ├── configs/                        # One input file per test case
+├── runs/                           # Result plots and gifs for each test case                                
 ├── Manual.tex                      # Equations, numerics, settings and results
-├── docs/                           # Figure for this page
 ├── scripts/diagnostics.py          # Prints Nusselt number and velocities for comparison
 └── scripts/plot.py                 # Plots fields, animates snapshots, plots Poisson convergence
 ```
@@ -78,9 +78,9 @@ python3 ../../scripts/plot.py                   # fields.png
 python3 ../../scripts/plot.py movie             # temperature.gif, needs snapshot_every > 0
 ```
 
-The two `infinite_prandtl` files need the program `stokes_convection` instead, which reads `buoyancy` as Ra and only takes forward Euler steps. Each case takes under half a minute on one core, except `low_prandtl_unsteady` (one to two minutes).
+The two `infinite_prandtl` files should use the program `stokes_convection` instead, which reads `buoyancy` as Ra and only takes forward Euler steps.
 
-Settings are read from the `&inputs` list in the given file (default `parameters.nml`). Anything left out keeps its default; all settings and defaults are listed at the top of `ConvectionSolver2D`.
+Settings are read from the `&inputs` list in the given file (default `parameters.nml`), incomplete inputs keep defaut values.
 
 Set `OMP_NUM_THREADS` to the number of performance cores. Grids up to 32768 points use one thread. Halving the grid spacing makes a run 8 to 16 times longer.
 
