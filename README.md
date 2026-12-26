@@ -2,7 +2,7 @@
 
 A 2D incompressible flow solver in vorticity–streamfunction form, with a multigrid Poisson/Helmholtz solver, upwind advection, Euler/RK2/RK4 time stepping, optional implicit viscosity and OpenMP parallelization.
 
-![Temperature, vorticity, streamfunction and largest speed of unsteady low-Prandtl-number convection](docs/low_prandtl.png)
+![Temperature, vorticity, streamfunction and largest speed of unsteady low-Prandtl-number convection](runs/low_prandtl_unsteady/temperature.gif)
 
 *Convection at Pr = 0.025, Ra = 1e6 (`configs/low_prandtl_unsteady.nml`), plotted with `scripts/plot.py`.*
 
