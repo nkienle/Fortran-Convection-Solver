@@ -1,22 +1,17 @@
+! Rayleigh-Benard convection between free-slip walls, Pr = 1, Ra = 1e6
 &inputs
-  mode             = 'rayleigh_benard'
   bc_type          = 'free_slip'
   nx               = 257
   ny               = 65
-  Pr               = 1.0
-  Ra               = 1.0e6
+  nu               = 1.0       ! Pr
+  buoyancy         = 1.0e6     ! Pr*Ra
   a_adv            = 0.4
   a_dif            = 0.2
   total_time       = 0.1
   err              = 1.0e-3
   Tinit            = 'cosine'
-  use_enhanced     = .true.
-  mg_smoother      = 'rbgs_omp'
-  mg_restriction   = 'fullweight'
-  mg_omega         = 1.0
-  advection_scheme = 'upwind1'
-  time_scheme      = 'euler'
+  advection_scheme = 'upwind2'
+  time_scheme      = 'rk2'
   snapshot_every   = 100
-  log_every        = 1
-  max_mg_cycles    = 500
+  log_every        = 10
 /

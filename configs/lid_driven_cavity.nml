@@ -1,21 +1,20 @@
+! Lid-driven cavity, Ghia et al. (1982). Smallest vx on x = 0.5:
+!   Re = 100:  -0.211
+!   Re = 1000: -0.383 (nx = ny = 129, nu = 0.001, a_dif = 0.2, total_time = 60)
 &inputs
-  mode             = 'lid_driven_cavity'
   bc_type          = 'no_slip'
   nx               = 65
   ny               = 65
-  Re               = 100.0
+  nu               = 0.01      ! 1/Re
+  buoyancy         = 0.0
+  solve_T          = .false.
   u_lid            = 1.0
   a_adv            = 0.3
   a_dif            = 0.05
   total_time       = 10.0
   err              = 1.0e-5
-  use_enhanced     = .true.
-  mg_smoother      = 'rbgs_omp'
-  mg_restriction   = 'fullweight'
-  mg_omega         = 1.0
   advection_scheme = 'upwind2'
   time_scheme      = 'rk2'
   snapshot_every   = 0
   log_every        = 5
-  max_mg_cycles    = 500
 /

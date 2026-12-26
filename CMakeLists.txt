@@ -41,9 +41,6 @@ endif()
 add_executable(convection_solver src/main.f90)
 target_link_libraries(convection_solver PRIVATE convection_core)
 
-add_executable(potential_flow src/potential_flow_main.f90)
-target_link_libraries(potential_flow PRIVATE convection_core)
-
 add_executable(stokes_convection src/stokes_convection_main.f90)
 target_link_libraries(stokes_convection PRIVATE convection_core)
 
@@ -52,5 +49,4 @@ if(BUILD_TESTING)
     add_executable(test_poisson_mms tests/test_poisson_mms.f90)
     target_link_libraries(test_poisson_mms PRIVATE convection_core)
     add_test(NAME poisson_mms COMMAND test_poisson_mms)
-    add_test(NAME potential_flow_smoke COMMAND potential_flow 65 65)
 endif()

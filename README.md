@@ -1,129 +1,95 @@
-# 2D Incompressible Convection & Multigrid Solver (Fortran + OpenMP)
+# 2D Convection & Multigrid Solver (Fortran + OpenMP)
 
-A 2D vorticity–streamfunction Navier–Stokes solver in Fortran with a recursive multigrid V-cycle Poisson solver, OpenMP parallelization, optional 2nd-order upwind advection, RK2/RK4 time integration, and support for both **Rayleigh–Bénard convection** (free-slip and no-slip walls) and the **lid-driven cavity**.
+A 2D incompressible flow solver in vorticity–streamfunction form, with a multigrid Poisson/Helmholtz solver, upwind advection, Euler/RK2/RK4 time stepping, optional implicit viscosity and OpenMP parallelization.
 
-## Mathematical Formulation
+![Temperature, vorticity, streamfunction and largest speed of low-Prandtl-number convection](docs/low_prandtl.png)
 
-The solver uses the streamfunction–vorticity convention consistent with the original formulation:
+*Convection at Pr = 0.025, Ra = 1e5 (`configs/low_prandtl.nml`), plotted with `scripts/plot.py`.*
 
-$$v_x = \frac{\partial S}{\partial y}, \qquad v_y = -\frac{\partial S}{\partial x}, \qquad \nabla^2 S = W = \frac{\partial v_x}{\partial y} - \frac{\partial v_y}{\partial x}$$
+## Results
 
-- **Rayleigh–Bénard mode (`mode = 'rayleigh_benard'`):**
-  $$\frac{\partial T}{\partial t} + \mathbf{v}\cdot\nabla T = \nabla^2 T, \qquad \frac{\partial W}{\partial t} + \mathbf{v}\cdot\nabla W = \mathrm{Pr}\,\nabla^2 W - \mathrm{Pr}\,\mathrm{Ra}\,\frac{\partial T}{\partial x}$$
-  Boundary conditions: $T = 1$ (bottom), $T = 0$ (top), $\partial T/\partial x = 0$ (sidewalls); $S = 0$ on all walls; $W = 0$ (`bc_type = 'free_slip'`) or Thom's first-order wall vorticity (`bc_type = 'no_slip'`).
-- **Lid-driven cavity mode (`mode = 'lid_driven_cavity'`):**
-  $$\frac{\partial W}{\partial t} + \mathbf{v}\cdot\nabla W = \frac{1}{\mathrm{Re}}\,\nabla^2 W$$
-  No-slip walls with moving top lid $v_x = u_{\text{lid}}$ enforced via Thom's formula $W_{i,n_y} = 2(S_{i,n_y-1} + h u_{\text{lid}})/h^2$.
+| Test case | Quantity | Solver | Reference |
+|---|---|---|---|
+| Side-heated cavity, Ra = 1e4, 65² | largest $v_x$, $v_y$ on the centre lines | 16.19, 19.56 | 16.18, 19.62 [1] |
+| Side-heated cavity, Ra = 1e6, 129² | same | 65.59, 219.7 | 64.63, 219.4 [1] |
+| Lid-driven cavity, Re = 100, 65² | smallest $v_x$ on $x = 1/2$ | -0.214 | -0.211 [2] |
+| Lid-driven cavity, Re = 1000, 129² | same | -0.388 | -0.383 [2] |
+| Infinite-Pr convection, Ra = 1e4, 129² | Nusselt number, rms velocity | 4.90, 42.86 | 4.88, 42.86 [3] |
+| Onset of convection, Ra = 1000 | growth rate | 2.61 | 2.62 (linear theory) |
+
+The Poisson solver is second-order accurate and needs 7 V-cycles for a relative residual of 1e-10, from 17² to 257² points.
+
+## Equations
+
+The solver class `ConvectionSolver2D` advances the general system
+
+$$\frac{\partial W}{\partial t} + \mathbf{v}\cdot\nabla W = \nu\,\nabla^2 W - \beta\,\frac{\partial T}{\partial x}, \qquad \frac{\partial T}{\partial t} + \mathbf{v}\cdot\nabla T = \kappa\,\nabla^2 T, \qquad \nabla^2 S = W,$$
+
+with $v_x = \partial S/\partial y$, $v_y = -\partial S/\partial x$. Note the sign: $W = -\omega$, where $\omega$ is the usual vorticity. A new problem mostly needs only new coefficients and boundary conditions:
+
+| Problem | `nu` | `kappa` | `buoyancy` | Other settings |
+|---|---|---|---|---|
+| Rayleigh–Bénard convection | $Pr$ | 1 | $Pr\,Ra$ | `bc_type` |
+| Side-heated cavity | $Pr$ | 1 | $Pr\,Ra$ | `bc_type = 'no_slip'`, `thermal_bc = 'side_heated'` |
+| Lid-driven cavity | $1/Re$ | – | 0 | `bc_type = 'no_slip'`, `u_lid = 1`, `solve_T = .false.` |
+
+The separate program `stokes_convection` uses the same module for infinite $Pr$, where $\nabla^2 W = Ra\,\partial T/\partial x$ replaces the vorticity equation.
 
 ## Repository Structure
 
 ```text
-├── CMakeLists.txt                  # CMake build (OpenMP optional, CTest integration)
-├── Makefile                        # Standalone Make build (OPENMP=0/1, DEBUG=0/1)
 ├── src/
-│   ├── convection_solver.f90       # Core module (serial + OpenMP-parallel + extended BCs/Helmholtz)
-│   ├── main.f90                    # Finite-Pr Rayleigh–Bénard & lid-driven cavity driver
-│   ├── potential_flow_main.f90     # Standalone 2D potential-flow driver reusing MG Poisson
-│   └── stokes_convection_main.f90  # Standalone Pr -> inf Stokes/mantle convection driver
-├── tests/
-│   └── test_poisson_mms.f90        # MMS Poisson, Helmholtz, periodic, Dirichlet, parity, and upwind tests
-├── configs/
-│   ├── rayleigh_benard.nml              # Free-slip Rayleigh–Bénard config
-│   ├── rayleigh_benard_noslip.nml       # No-slip Rayleigh–Bénard config (upwind2 + RK2)
-│   ├── rayleigh_benard_periodic.nml     # Periodic-x Rayleigh–Bénard config
-│   ├── rayleigh_benard_highpr.nml       # High-Pr Rayleigh–Bénard config (IMEX implicit viscosity)
-│   ├── differentially_heated_cavity.nml # Side-heated natural convection config
-│   ├── lid_driven_cavity.nml            # Lid-driven cavity config (Re = 100, a_dif = 0.05)
-│   └── stokes_convection.nml            # Infinite-Pr Stokes convection config
-├── dynamic_data/
-│   └── plot_dynamic.py             # Preserved T_*.dat -> temperature.gif generator
-└── scripts/
-    ├── contour.py                  # Preserved static contour (T, W, S) + vmax(t) plot
-    └── plot_mms.py                 # Plots MMS error convergence and V-cycle counts
+│   ├── convection_solver.f90       # Solver class, difference operators, multigrid
+│   ├── main.f90                    # Runs any problem described by a config file
+│   └── stokes_convection_main.f90  # Infinite-Pr convection
+├── tests/test_poisson_mms.f90      # Checks against exact solutions and linear theory
+├── configs/                        # Example problems, listed with expected results in Manual.tex
+├── Manual.tex                      # Equations, numerics, settings and results
+├── docs/                           # Figure for this page
+├── scripts/diagnostics.py          # Prints Nusselt number and velocities for comparison
+└── scripts/plot.py                 # Plots fields, animates snapshots, plots Poisson convergence
 ```
-
-## Design: Preserving the Original Implementation
-
-Inside `src/convection_solver.f90`, the original subroutines remain intact alongside the new wrapped implementations (upgraded only to `wp = real64` for interoperability):
-
-| Component | Original (preserved) | Enhanced / Parallel Wrapper |
-|---|---|---|
-| Poisson smoother | `iteration_2DPoisson` (GS, per-call alloc) | `iteration_2DPoisson_parallel` (Red-Black GS + OpenMP, zero alloc) |
-| Restriction | `restrict` (injection) | `restrict_fullweight` / `restrict_fullweight_parallel` (9-point) |
-| Prolongation | `prolongate` | `prolongate_parallel` (OpenMP bilinear) |
-| Multigrid V-cycle | `Vcycle_2DPoisson` | `Vcycle_2DPoisson_parallel` (pre-allocated `mg_workspace`) |
-| Stencil operators | `calc_2dlaplacian`, `vel_from_psi`, `dir_deriv` | `*_parallel` + `dir_deriv_upwind2_parallel` (2nd-order upwind) |
-| Time stepping | `execute_timestep` (Forward Euler) | `execute_timestep_rk2` (Heun), `execute_timestep_rk4` |
-| Timestep control | `update_timestep` | `update_timestep_safe` (zero-velocity guard + diffusion cap) |
-| Boundary conditions | `enforce_bd` (T) | `enforce_vorticity_bc` (Thom no-slip / moving lid) |
 
 ## Building
 
-### CMake (recommended)
-
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake -B build -DCMAKE_BUILD_TYPE=Release    # -DENABLE_OPENMP=OFF, -DENABLE_NATIVE_ARCH=OFF
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-To build without OpenMP or without `-march=native`:
+## Running
 
 ```bash
-cmake -B build -DENABLE_OPENMP=OFF -DENABLE_NATIVE_ARCH=OFF
-```
-
-### Makefile
-
-```bash
-make                  # Release + OpenMP
-make OPENMP=0         # Single-threaded Release
-make DEBUG=1          # Bounds checks, warnings, backtrace
-make test             # Build and run tests/test_poisson_mms.f90
-```
-
-## Running Simulations & Visualization
-
-```bash
-# Default legacy parameter file (if present in working directory)
-./build/convection_solver
-
-# Explicit config file
 OMP_NUM_THREADS=4 ./build/convection_solver configs/rayleigh_benard.nml
-OMP_NUM_THREADS=4 ./build/convection_solver configs/lid_driven_cavity.nml
-OMP_NUM_THREADS=4 ./build/convection_solver configs/rayleigh_benard_periodic.nml
-OMP_NUM_THREADS=4 ./build/convection_solver configs/rayleigh_benard_highpr.nml
-OMP_NUM_THREADS=4 ./build/convection_solver configs/differentially_heated_cavity.nml
+./build/stokes_convection configs/stokes_convection.nml     # 'buoyancy' is Ra here, forward Euler only
 
-# Standalone extension drivers reusing convection_solver
-./build/potential_flow 129 129
-./build/stokes_convection configs/stokes_convection.nml
+python3 scripts/diagnostics.py         # from the directory with the .dat files
+python3 scripts/plot.py
+python3 scripts/plot.py movie          # needs snapshot_every > 0
 ```
 
-Legacy parameter files containing only `Pr, nx, ny, Ra, a_adv, a_dif, total_time, err, Tinit` continue to work without modification. Set `use_enhanced = .false.` to run the original unparallelized solver path. Optional flags include `bc_type = 'free_slip' | 'no_slip' | 'periodic_x'`, `thermal_bc = 'rayleigh_benard' | 'side_heated'`, `viscous_scheme = 'explicit' | 'implicit'` (IMEX Backward-Euler viscous solve for high `Pr` with `time_scheme = 'euler'`), and `Tinit = 'cosine' | 'random' | 'linear'`.
+Settings are read from the `&inputs` list in the given file (default `parameters.nml`). Anything left out keeps its default; all settings and defaults are listed at the top of `ConvectionSolver2D`.
 
-From the directory containing the generated `.dat` files:
+Use one thread per performance core. Halving the grid spacing makes a run 8 to 16 times longer.
 
-```bash
-python3 scripts/contour.py             # Plots T, W, S contours and vmax vs time
-python3 dynamic_data/plot_dynamic.py   # Builds temperature.gif from T_XXXXXX.dat in dynamic_data/
-```
+Implicit viscosity (`viscous_scheme = 'implicit'`, for large $\nu$) needs `time_scheme = 'euler'` and free-slip or periodic sides. `nx - 1` and `ny - 1` must be divisible by 2 until the shorter side has at most 5 points, e.g. 65, 129 or 257 points.
 
 ## Verification
 
-Run the test suite to generate `mms_results.dat`, then plot convergence:
+`test_poisson_mms` checks
 
-```bash
-./build/test_poisson_mms
-python3 scripts/plot_mms.py      # Saves mms_convergence.png
-```
+1. second-order convergence and V-cycle counts of the Poisson/Helmholtz solver, for walls and periodic sides,
+2. Laplace problems with inhomogeneous boundary values,
+3. the order of the upwind schemes and of the time-stepping schemes,
+4. boundary conditions and the timestep limit,
+5. the growth rate of convection rolls against linear stability theory, with explicit and implicit viscosity,
+6. the side-heated and lid-driven cavities against published results.
 
-`test_poisson_mms` verifies:
-1. Square-grid MMS Poisson convergence ($N = 17, 33, 65, 129, 257$) comparing original injection+GS against full-weighting+RBGS.
-2. Rectangular 2:1 grid MMS Poisson solve (`65 x 33`).
-3. Numerical parity between original serial and OpenMP-parallel stencil/grid-transfer operators.
-4. Spatial order of `dir_deriv_parallel` ($\mathcal{O}(h)$) vs `dir_deriv_upwind2_parallel` ($\mathcal{O}(h^2)$) on a smooth vortex field.
+It also writes `mms_results.dat` for `scripts/plot.py mms`.
 
-## Benchmarks (To Be Added)
+## References
 
-Strong-scaling timings and V-cycle iteration comparisons across `OMP_NUM_THREADS=1,2,4,8,16` can be added here after running on target hardware.
+1. G. de Vahl Davis, *Int. J. Numer. Methods Fluids* **3**, 249 (1983).
+2. U. Ghia, K. N. Ghia and C. T. Shin, *J. Comput. Phys.* **48**, 387 (1982).
+3. B. Blankenbach et al., *Geophys. J. Int.* **98**, 23 (1989).

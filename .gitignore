@@ -4,6 +4,7 @@ build/
 *.dat
 *.gif
 *.png
+!docs/*.png
 convection_solver
 test_poisson_mms
 __pycache__/

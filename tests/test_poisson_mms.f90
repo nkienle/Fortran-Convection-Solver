@@ -1,427 +1,344 @@
 program test_poisson_mms
+    ! Checks the solver against exact solutions. Writes mms_results.dat for scripts/plot.py mms.
     use convection_solver
     implicit none
+    logical :: all_passed = .true.
 
-    integer, parameter :: n_sizes = 5
-    integer, parameter :: sizes(n_sizes) = [17, 33, 65, 129, 257]
-    real(wp), parameter :: pi = 3.14159265358979323846_wp
-    real(wp), parameter :: rel_tol = 1.0e-10_wp
-    integer, parameter :: max_cycles = 100
+    call check_square_mms()
+    call check_mms_variants()
+    call check_laplace(5)
+    call check_laplace(65)
+    call check_upwind_order(periodic=.false.)
+    call check_upwind_order(periodic=.true.)
+    call check_thermal_bc()
+    call check_timestep_limit()
+    call check_time_order('euler', 1.0_wp)
+    call check_time_order('rk2', 2.0_wp)
+    call check_time_order('rk4', 4.0_wp)
+    call check_growth_rate(1.0_wp, 1000.0_wp, 'explicit', 'rk2')
+    ! slow growth: W changes by less than the default err per step, but must still be advanced
+    call check_growth_rate(100.0_wp, 800.0_wp, 'implicit', 'euler')
+    call check_heated_cavity()
+    call check_lid_driven_cavity()
 
-    real(wp) :: l2_orig(n_sizes), linf_orig(n_sizes), h_vals(n_sizes)
-    real(wp) :: l2_fw(n_sizes), linf_fw(n_sizes)
-    integer :: cyc_orig(n_sizes), cyc_fw(n_sizes)
-    integer :: k, u
-    real(wp) :: order_fw, order_orig
-    logical :: all_passed
-
-    all_passed = .true.
-
-    write(*, '(a)') '=== 1. MMS Poisson Convergence on [0,1]^2 ==='
-    write(*, '(a)') '   N       h       cyc_orig   L2_orig      cyc_fw    L2_fw        order_fw'
-
-    open(newunit=u, file='mms_results.dat', status='replace', action='write')
-    write(u, '(a)') '# N h cycles_orig l2_orig linf_orig cycles_fw l2_fw linf_fw'
-
-    do k = 1, n_sizes
-        call run_square_mms(sizes(k), h_vals(k), cyc_orig(k), l2_orig(k), linf_orig(k), &
-                            cyc_fw(k), l2_fw(k), linf_fw(k))
-        if (k == 1) then
-            write(*, '(i4,2x,es10.3,2x,i5,4x,es11.4,2x,i5,4x,es11.4,4x,a)') &
-                sizes(k), h_vals(k), cyc_orig(k), l2_orig(k), cyc_fw(k), l2_fw(k), '   -'
-        else
-            order_fw = log(l2_fw(k-1) / l2_fw(k)) / log(2.0_wp)
-            write(*, '(i4,2x,es10.3,2x,i5,4x,es11.4,2x,i5,4x,es11.4,4x,f6.3)') &
-                sizes(k), h_vals(k), cyc_orig(k), l2_orig(k), cyc_fw(k), l2_fw(k), order_fw
-        end if
-        write(u, '(i5,1x,es15.7,1x,i5,1x,es15.7,1x,es15.7,1x,i5,1x,es15.7,1x,es15.7)') &
-            sizes(k), h_vals(k), cyc_orig(k), l2_orig(k), linf_orig(k), &
-            cyc_fw(k), l2_fw(k), linf_fw(k)
-    end do
-    close(u)
-
-    order_orig = log(l2_orig(n_sizes-1) / l2_orig(n_sizes)) / log(2.0_wp)
-    order_fw   = log(l2_fw(n_sizes-1)   / l2_fw(n_sizes))   / log(2.0_wp)
-    write(*, '(a,f6.3,a,f6.3)') 'Observed finest-grid order: orig=', order_orig, ', fw+rbgs=', order_fw
-    if (order_fw < 1.9_wp .or. order_fw > 2.1_wp) then
-        write(*, '(a)') 'FAIL: Full-weighting RBGS V-cycle did not achieve O(h^2) convergence.'
-        all_passed = .false.
-    end if
-
-    write(*, '(a)') ''
-    write(*, '(a)') '=== 2. Rectangular Grid MMS (65 x 33, width = 2.0) ==='
-    call check_rectangular_mms(65, 33, all_passed)
-
-    write(*, '(a)') ''
-    write(*, '(a)') '=== 3. Serial vs Parallel Operator Parity Checks ==='
-    call check_operator_parity(65, 33, all_passed)
-
-    write(*, '(a)') ''
-    write(*, '(a)') '=== 4. Advection Operator Order (Upwind1 vs Upwind2) ==='
-    call check_upwind_order(all_passed)
-
-    write(*, '(a)') ''
-    write(*, '(a)') '=== 5. Inhomogeneous Dirichlet Laplace (Potential Flow) ==='
-    call check_dirichlet_laplace(65, 65, all_passed)
-
-    write(*, '(a)') ''
-    write(*, '(a)') '=== 6. Helmholtz / Screened Poisson Convergence ==='
-    call check_helmholtz_mms(all_passed)
-
-    write(*, '(a)') ''
-    write(*, '(a)') '=== 7. Periodic-x Poisson MMS & Operator Order ==='
-    call check_periodic_x_mms(all_passed)
-
-    write(*, '(a)') ''
-    write(*, '(a)') '=== 8. Extended Thermal Boundary Conditions ==='
-    call check_thermal_bc(all_passed)
-
-    if (.not. all_passed) then
-        error stop 'One or more verification checks FAILED.'
-    end if
-    write(*, '(a)') ''
-    write(*, '(a)') 'All verification checks PASSED. Results written to mms_results.dat.'
+    if (.not. all_passed) error stop 'One or more checks FAILED.'
+    write(*, '(a)') 'All checks PASSED.'
 
 contains
 
-    subroutine run_square_mms(n, h, c_orig, l2_o, li_o, c_fw, l2_f, li_f)
-        integer, intent(in) :: n
-        real(wp), intent(out) :: h, l2_o, li_o, l2_f, li_f
-        integer, intent(out) :: c_orig, c_fw
-        real(wp), allocatable :: u_o(:,:), u_f(:,:), u_ex(:,:), rhs(:,:)
-        real(wp) :: x, y, rhs_rms, res_rms
+    subroutine report(ok, text)
+        logical, intent(in) :: ok
+        character(len=*), intent(in) :: text
+        write(*, '(a,2x,a)') merge('ok  ', 'FAIL', ok), text
+        all_passed = all_passed .and. ok
+    end subroutine report
+
+    subroutine solve_mms(nx, ny, c, periodic, l2, linf, cycles)
+        ! (laplacian - c) u = f with a known smooth solution that is zero on the walls
+        integer, intent(in) :: nx, ny
+        real(wp), intent(in) :: c
+        logical, intent(in) :: periodic
+        real(wp), intent(out) :: l2, linf
+        integer, intent(out) :: cycles
+        real(wp) :: u(nx, ny), exact(nx, ny), h, k
         type(mg_workspace) :: ws
         integer :: i, j
+
+        h = 1.0_wp / real(ny - 1, wp)
+        k = merge(2.0_wp, 1.0_wp, periodic) * pi / (real(nx - 1, wp) * h)
+        do j = 1, ny
+            do i = 1, nx
+                ! cosine for periodic sides, so that the seam at x = 0 is not a node
+                exact(i, j) = merge(cos(k * (i - 1) * h), sin(k * (i - 1) * h), periodic) * sin(pi * (j - 1) * h)
+            end do
+        end do
+        u = 0.0_wp
+        call init_mg_workspace(ws, nx, ny)
+        call solve_poisson(u, -(k**2 + pi**2 + c) * exact, h, c, 1.0e-10_wp, 100, periodic, ws, cycles)
+        l2 = sqrt(sum((u - exact)**2) / size(u))
+        linf = maxval(abs(u - exact))
+    end subroutine solve_mms
+
+    subroutine check_square_mms()
+        integer, parameter :: sizes(5) = [17, 33, 65, 129, 257]
+        real(wp) :: l2(5), linf(5), order
+        integer :: cycles(5), k, u
+        character(len=100) :: text
+
+        open(newunit=u, file='mms_results.dat', status='replace', action='write')
+        write(u, '(a)') '# N h cycles l2 linf'
+        do k = 1, 5
+            call solve_mms(sizes(k), sizes(k), 0.0_wp, .false., l2(k), linf(k), cycles(k))
+            write(u, '(i5,1x,es15.7,1x,i5,2(1x,es15.7))') sizes(k), 1.0_wp / (sizes(k) - 1), cycles(k), l2(k), linf(k)
+        end do
+        close(u)
+        order = log(l2(4) / l2(5)) / log(2.0_wp)
+        write(text, '(a,f6.3,a,5(1x,i0))') 'Poisson, N=17..257: order=', order, ', cycles=', cycles
+        call report(abs(order - 2.0_wp) < 0.1_wp .and. maxval(cycles) <= 10, text)
+    end subroutine check_square_mms
+
+    subroutine check_mms_variants()
+        call check_variant('Poisson, width 2     ', 2, 1, 0.0_wp, .false.)
+        call check_variant('Helmholtz, c = 25    ', 1, 1, 25.0_wp, .false.)
+        call check_variant('Poisson, periodic    ', 1, 1, 0.0_wp, .true.)
+        call check_variant('Helmholtz, periodic  ', 1, 1, 25.0_wp, .true.)
+        call check_variant('Periodic, width 1/4  ', 1, 4, 0.0_wp, .true.)
+    end subroutine check_mms_variants
+
+    subroutine check_variant(name, ax, ay, c, periodic)
+        character(len=*), intent(in) :: name
+        integer, intent(in) :: ax, ay
+        real(wp), intent(in) :: c
+        logical, intent(in) :: periodic
+        real(wp) :: l2(2), linf, order
+        integer :: cycles(2)
+        character(len=100) :: text
+
+        call solve_mms(32 * ax + 1, 32 * ay + 1, c, periodic, l2(1), linf, cycles(1))
+        call solve_mms(64 * ax + 1, 64 * ay + 1, c, periodic, l2(2), linf, cycles(2))
+        order = log(l2(1) / l2(2)) / log(2.0_wp)
+        write(text, '(2a,f6.3,a,2(1x,i0))') name, ': order=', order, ', cycles=', cycles
+        call report(abs(order - 2.0_wp) < 0.1_wp .and. maxval(cycles) <= 10, text)
+    end subroutine check_variant
+
+    subroutine check_laplace(n)
+        ! zero right-hand side, inhomogeneous boundary values; exact on the five-point stencil
+        integer, intent(in) :: n
+        real(wp) :: u(n, n), exact(n, n), rhs(n, n), h, error
+        type(mg_workspace) :: ws
+        integer :: i, j
+        character(len=100) :: text
 
         h = 1.0_wp / real(n - 1, wp)
-        allocate(u_o(n, n), u_f(n, n), u_ex(n, n), rhs(n, n))
-
         do j = 1, n
-            y = real(j - 1, wp) * h
             do i = 1, n
-                x = real(i - 1, wp) * h
-                u_ex(i, j) = sin(pi * x) * sin(pi * y)
-                rhs(i, j) = -2.0_wp * pi * pi * u_ex(i, j)
+                exact(i, j) = 0.5_wp * h**2 * real((i - 1)**2 - (j - 1)**2, wp)
             end do
         end do
-        rhs_rms = sqrt(sum(rhs(2:n-1, 2:n-1)**2) / real((n - 2) * (n - 2), wp))
-
-        ! Original V-cycle (injection + lexicographical GS, alpha = 0.7)
-        u_o = 0.0_wp
-        c_orig = 0
-        res_rms = rhs_rms
-        do while (res_rms / rhs_rms > rel_tol .and. c_orig < max_cycles)
-            res_rms = Vcycle_2DPoisson(u_o, rhs, h)
-            c_orig = c_orig + 1
-        end do
-        l2_o = sqrt(sum((u_o - u_ex)**2) / real(n * n, wp))
-        li_o = maxval(abs(u_o - u_ex))
-
-        ! Enhanced V-cycle (full-weighting + RBGS-OMP, omega = 1.0)
+        u = exact
+        u(2:n-1, 2:n-1) = 0.0_wp
+        rhs = 0.0_wp
         call init_mg_workspace(ws, n, n)
-        u_f = 0.0_wp
-        c_fw = 0
-        res_rms = rhs_rms
-        do while (res_rms / rhs_rms > rel_tol .and. c_fw < max_cycles)
-            res_rms = Vcycle_2DPoisson_parallel( &
-                u_f, rhs, h, ws, 1, 'rbgs_omp', 'fullweight', 1.0_wp)
-            c_fw = c_fw + 1
-        end do
-        l2_f = sqrt(sum((u_f - u_ex)**2) / real(n * n, wp))
-        li_f = maxval(abs(u_f - u_ex))
-        call free_mg_workspace(ws)
+        call solve_poisson(u, rhs, h, 0.0_wp, 1.0e-10_wp, 100, .false., ws)
+        error = maxval(abs(u - exact))
+        write(text, '(a,i0,a,es9.2)') 'Laplace with boundary values, N=', n, ': max error=', error
+        call report(error < 1.0e-9_wp, text)
+    end subroutine check_laplace
 
-        deallocate(u_o, u_f, u_ex, rhs)
-    end subroutine run_square_mms
+    subroutine check_upwind_order(periodic)
+        logical, intent(in) :: periodic
+        real(wp) :: e(2, 2), order(2), h, x, y
+        real(wp), allocatable, dimension(:,:) :: vx, vy, f, exact, num
+        integer :: k, n, s, i, j, i1
+        character(len=100) :: text
 
-    subroutine check_rectangular_mms(nx, ny, passed)
-        integer, intent(in) :: nx, ny
-        logical, intent(inout) :: passed
-        real(wp), allocatable :: u_num(:,:), u_ex(:,:), rhs(:,:)
-        type(mg_workspace) :: ws
-        real(wp) :: h, x, y, rhs_rms, res_rms, l2_err
-        integer :: i, j, cyc
-
-        h = 1.0_wp / real(ny - 1, wp)
-        allocate(u_num(nx, ny), u_ex(nx, ny), rhs(nx, ny))
-        do j = 1, ny
-            y = real(j - 1, wp) * h
-            do i = 1, nx
-                x = real(i - 1, wp) * h
-                u_ex(i, j) = sin(0.5_wp * pi * x) * sin(pi * y)
-                rhs(i, j) = -1.25_wp * pi * pi * u_ex(i, j)
-            end do
-        end do
-        rhs_rms = sqrt(sum(rhs(2:nx-1, 2:ny-1)**2) / real((nx - 2) * (ny - 2), wp))
-
-        call init_mg_workspace(ws, nx, ny)
-        u_num = 0.0_wp
-        cyc = 0
-        res_rms = rhs_rms
-        do while (res_rms / rhs_rms > rel_tol .and. cyc < max_cycles)
-            res_rms = Vcycle_2DPoisson_parallel( &
-                u_num, rhs, h, ws, 1, 'rbgs_omp', 'fullweight', 1.0_wp)
-            cyc = cyc + 1
-        end do
-        l2_err = sqrt(sum((u_num - u_ex)**2) / real(nx * ny, wp))
-        call free_mg_workspace(ws)
-
-        write(*, '(a,i3,a,es10.3,a,es11.4)') '  cycles=', cyc, '  rel_res=', res_rms/rhs_rms, '  L2_err=', l2_err
-        if (res_rms / rhs_rms > rel_tol .or. l2_err > 1.0e-3_wp) then
-            write(*, '(a)') '  FAIL: Rectangular grid MMS check exceeded tolerance.'
-            passed = .false.
-        end if
-        deallocate(u_num, u_ex, rhs)
-    end subroutine check_rectangular_mms
-
-    subroutine check_operator_parity(nx, ny, passed)
-        integer, intent(in) :: nx, ny
-        logical, intent(inout) :: passed
-        real(wp), allocatable :: S(:,:), phi(:,:), vx1(:,:), vy1(:,:), vx2(:,:), vy2(:,:)
-        real(wp), allocatable :: a1(:,:), a2(:,:), res1(:,:), res2(:,:), c(:,:), f1(:,:), f2(:,:)
-        real(wp) :: h, x, y, diff_lap, diff_vel, diff_adv, diff_res, diff_pro, res_rms
-        integer :: i, j, ncx, ncy
-
-        h = 1.0_wp / real(ny - 1, wp)
-        ncx = 1 + (nx - 1) / 2
-        ncy = 1 + (ny - 1) / 2
-        allocate(S(nx, ny), phi(nx, ny), vx1(nx, ny), vy1(nx, ny), vx2(nx, ny), vy2(nx, ny))
-        allocate(a1(nx, ny), a2(nx, ny), res1(nx, ny), res2(nx, ny))
-        allocate(c(ncx, ncy), f1(nx, ny), f2(nx, ny))
-
-        do j = 1, ny
-            y = real(j - 1, wp) * h
-            do i = 1, nx
-                x = real(i - 1, wp) * h
-                S(i, j) = sin(pi * x) * sin(pi * y)
-                phi(i, j) = cos(2.0_wp * pi * x) * sin(2.0_wp * pi * y)
-            end do
-        end do
-        do j = 1, ncy
-            do i = 1, ncx
-                c(i, j) = sin(pi * real(i - 1, wp) / real(ncx - 1, wp)) * &
-                          sin(pi * real(j - 1, wp) / real(ncy - 1, wp))
-            end do
-        end do
-
-        call calc_2dlaplacian(phi, nx, ny, h, h, a1)
-        call calc_2dlaplacian_parallel(phi, nx, ny, h, h, a2)
-        diff_lap = maxval(abs(a1 - a2))
-
-        call vel_from_psi(S, nx, ny, vx1, vy1, h, h)
-        call vel_from_psi_parallel(S, nx, ny, vx2, vy2, h, h)
-        diff_vel = max(maxval(abs(vx1 - vx2)), maxval(abs(vy1 - vy2)))
-
-        call dir_deriv(vx1, vy1, phi, nx, ny, h, h, a1)
-        call dir_deriv_parallel(vx2, vy2, phi, nx, ny, h, h, a2)
-        diff_adv = maxval(abs(a1 - a2))
-
-        call residue_2DPoisson(S, phi, h, res1)
-        call residue_2DPoisson_parallel(S, phi, h, res2, res_rms)
-        diff_res = maxval(abs(res1 - res2))
-
-        call prolongate(c, f1)
-        call prolongate_parallel(c, f2)
-        diff_pro = maxval(abs(f1 - f2))
-
-        write(*, '(a,es10.2,a,es10.2,a,es10.2)') &
-            '  max|diff|: lap=', diff_lap, '  vel=', diff_vel, '  adv=', diff_adv
-        write(*, '(a,es10.2,a,es10.2)') '             res=', diff_res, '  prolongate=', diff_pro
-
-        if (max(diff_lap, diff_vel, diff_adv, diff_res, diff_pro) > 1.0e-12_wp) then
-            write(*, '(a)') '  FAIL: Serial vs parallel operator mismatch.'
-            passed = .false.
-        end if
-        deallocate(S, phi, vx1, vy1, vx2, vy2, a1, a2, res1, res2, c, f1, f2)
-    end subroutine check_operator_parity
-
-    subroutine check_upwind_order(passed)
-        logical, intent(inout) :: passed
-        integer, parameter :: n_list(2) = [65, 129]
-        real(wp) :: e1(2), e2(2), h, x, y, ord1, ord2
-        real(wp), allocatable :: vx(:,:), vy(:,:), phi(:,:), exact(:,:), num1(:,:), num2(:,:)
-        integer :: idx, n, i, j
-
-        do idx = 1, 2
-            n = n_list(idx)
+        do k = 1, 2
+            n = 64 * k + 1
             h = 1.0_wp / real(n - 1, wp)
-            allocate(vx(n, n), vy(n, n), phi(n, n), exact(n, n), num1(n, n), num2(n, n))
+            allocate(vx(n, n), vy(n, n), f(n, n), exact(n, n), num(n, n))
             do j = 1, n
-                y = real(j - 1, wp) * h
+                y = (j - 1) * h
                 do i = 1, n
-                    x = real(i - 1, wp) * h
-                    vx(i, j) = cos(pi * x) * sin(pi * y)
-                    vy(i, j) = -sin(pi * x) * cos(pi * y)
-                    phi(i, j) = sin(2.0_wp * pi * x) * cos(2.0_wp * pi * y)
-                    exact(i, j) = vx(i, j) * (2.0_wp * pi * cos(2.0_wp * pi * x) * cos(2.0_wp * pi * y)) + &
-                                  vy(i, j) * (-2.0_wp * pi * sin(2.0_wp * pi * x) * sin(2.0_wp * pi * y))
+                    x = (i - 1) * h
+                    vx(i, j) = cos(2.0_wp * pi * x) * sin(pi * y)
+                    vy(i, j) = -sin(2.0_wp * pi * x) * cos(pi * y)
+                    f(i, j) = sin(2.0_wp * pi * x + 1.0_wp) * cos(2.0_wp * pi * y)
+                    exact(i, j) = 2.0_wp * pi * (vx(i, j) * cos(2.0_wp * pi * x + 1.0_wp) * cos(2.0_wp * pi * y) &
+                                               - vy(i, j) * sin(2.0_wp * pi * x + 1.0_wp) * sin(2.0_wp * pi * y))
                 end do
             end do
-            call dir_deriv_parallel(vx, vy, phi, n, n, h, h, num1)
-            call dir_deriv_upwind2_parallel(vx, vy, phi, n, n, h, h, num2)
-            ! Measure strictly inside nodes where 2nd-order stencil fits
-            e1(idx) = sqrt(sum((num1(3:n-2, 3:n-2) - exact(3:n-2, 3:n-2))**2) / real((n-4)*(n-4), wp))
-            e2(idx) = sqrt(sum((num2(3:n-2, 3:n-2) - exact(3:n-2, 3:n-2))**2) / real((n-4)*(n-4), wp))
-            deallocate(vx, vy, phi, exact, num1, num2)
+            ! skip the points next to a wall, where second order drops to first
+            i1 = merge(1, 3, periodic)
+            do s = 1, 2
+                call transport(vx, vy, f, h, 0.0_wp, s == 2, periodic, num)
+                e(s, k) = sqrt(sum((-num(i1:n+1-i1, 3:n-2) - exact(i1:n+1-i1, 3:n-2))**2) / real(n**2, wp))
+            end do
+            deallocate(vx, vy, f, exact, num)
         end do
-
-        ord1 = log(e1(1) / e1(2)) / log(2.0_wp)
-        ord2 = log(e2(1) / e2(2)) / log(2.0_wp)
-        write(*, '(a,f6.3,a,f6.3)') '  L2 interior order: upwind1=', ord1, ', upwind2=', ord2
-        if (ord1 < 0.85_wp .or. ord2 < 1.85_wp) then
-            write(*, '(a)') '  FAIL: Upwind operator orders below expected threshold.'
-            passed = .false.
-        end if
+        order = log(e(:, 1) / e(:, 2)) / log(2.0_wp)
+        write(text, '(a,l1,a,2f7.3)') 'Upwind advection, periodic=', periodic, ': orders=', order
+        call report(order(1) > 0.9_wp .and. order(2) > 1.9_wp, text)
     end subroutine check_upwind_order
 
-    subroutine check_dirichlet_laplace(nx, ny, passed)
-        integer, intent(in) :: nx, ny
-        logical, intent(inout) :: passed
-        real(wp), allocatable :: u(:,:), u_ex(:,:), rhs(:,:)
-        type(mg_workspace) :: ws
-        real(wp) :: h, x, y, l2_err
-        integer :: i, j, cyc
+    subroutine check_thermal_bc()
+        ! f has zero slope at both ends and is quadratic there, so insulated walls must reproduce it
+        real(wp), parameter :: f(9) = [2.0_wp, 3.0_wp, 6.0_wp, 7.0_wp, 5.0_wp, 7.0_wp, 6.0_wp, 3.0_wp, 2.0_wp]
+        integer, parameter :: n = size(f)
+        real(wp) :: T(n, n), exact(n, n)
+        logical :: ok
 
-        h = 1.0_wp / real(ny - 1, wp)
-        allocate(u(nx, ny), u_ex(nx, ny), rhs(nx, ny))
-        rhs = 0.0_wp
-        u = 0.0_wp
-        do j = 1, ny
-            y = real(j - 1, wp) * h
-            do i = 1, nx
-                x = real(i - 1, wp) * h
-                u_ex(i, j) = 0.5_wp * (x * x - y * y)
-            end do
-        end do
-        u(1, :)  = u_ex(1, :)
-        u(nx, :) = u_ex(nx, :)
-        u(:, 1)  = u_ex(:, 1)
-        u(:, ny) = u_ex(:, ny)
+        exact = spread(f, 2, n)     ! varies in x only
+        T = exact
+        T(1, :) = 0.0_wp
+        T(n, :) = 0.0_wp
+        call enforce_thermal_bc(T, 'rayleigh_benard', .false.)
+        ok = all(T(:, 1) == 1.0_wp) .and. all(T(:, n) == 0.0_wp) &
+            .and. all(abs(T(:, 2:n-1) - exact(:, 2:n-1)) < 1.0e-12_wp)
 
-        call init_mg_workspace(ws, nx, ny)
-        call solve_poisson_dirichlet(u, rhs, h, ws, rel_tol, max_cycles, cyc)
-        call free_mg_workspace(ws)
+        exact = spread(f, 1, n)     ! varies in y only
+        T = exact
+        T(:, 1) = 0.0_wp
+        T(:, n) = 0.0_wp
+        call enforce_thermal_bc(T, 'side_heated', .false.)
+        ok = ok .and. all(T(1, :) == 1.0_wp) .and. all(T(n, :) == 0.0_wp) &
+            .and. all(abs(T(2:n-1, :) - exact(2:n-1, :)) < 1.0e-12_wp)
 
-        l2_err = sqrt(sum((u - u_ex)**2) / real(nx * ny, wp))
-        write(*, '(a,i3,a,es11.4)') '  cycles=', cyc, '  L2_err=', l2_err
-        if (l2_err > 1.0e-8_wp .or. cyc >= max_cycles) then
-            write(*, '(a)') '  FAIL: Inhomogeneous Dirichlet Laplace solve exceeded tolerance.'
-            passed = .false.
-        end if
-        deallocate(u, u_ex, rhs)
-    end subroutine check_dirichlet_laplace
-
-    subroutine check_helmholtz_mms(passed)
-        logical, intent(inout) :: passed
-        integer, parameter :: n_list(2) = [33, 65]
-        real(wp), parameter :: c_diag = 25.0_wp
-        real(wp) :: errs(2), h, x, y, ord
-        integer :: cycs(2), idx, n, i, j
-        real(wp), allocatable :: u(:,:), u_ex(:,:), rhs(:,:)
-        type(mg_workspace) :: ws
-
-        do idx = 1, 2
-            n = n_list(idx)
-            h = 1.0_wp / real(n - 1, wp)
-            allocate(u(n, n), u_ex(n, n), rhs(n, n))
-            u = 0.0_wp
-            do j = 1, n
-                y = real(j - 1, wp) * h
-                do i = 1, n
-                    x = real(i - 1, wp) * h
-                    u_ex(i, j) = sin(pi * x) * sin(pi * y)
-                    rhs(i, j) = (-2.0_wp * pi * pi - c_diag) * u_ex(i, j)
-                end do
-            end do
-            call init_mg_workspace(ws, n, n)
-            call solve_helmholtz_parallel(u, rhs, h, c_diag, ws, rel_tol, max_cycles, cycs(idx))
-            call free_mg_workspace(ws)
-            errs(idx) = sqrt(sum((u - u_ex)**2) / real(n * n, wp))
-            deallocate(u, u_ex, rhs)
-        end do
-
-        ord = log(errs(1) / errs(2)) / log(2.0_wp)
-        write(*, '(a,i2,a,i2,a,es10.3,a,f6.3)') &
-            '  cycles(33,65)=', cycs(1), ',', cycs(2), '  L2(65)=', errs(2), '  order=', ord
-        if (ord < 1.9_wp .or. ord > 2.1_wp) then
-            write(*, '(a)') '  FAIL: Helmholtz MMS convergence did not achieve O(h^2).'
-            passed = .false.
-        end if
-    end subroutine check_helmholtz_mms
-
-    subroutine check_periodic_x_mms(passed)
-        logical, intent(inout) :: passed
-        integer, parameter :: n_list(2) = [33, 65]
-        real(wp) :: errs(2), h, x, y, ord, seam_diff
-        integer :: cycs(2), idx, n, i, j
-        real(wp), allocatable :: u(:,:), u_ex(:,:), rhs(:,:), lap(:,:)
-        type(mg_workspace) :: ws
-
-        seam_diff = 0.0_wp
-        do idx = 1, 2
-            n = n_list(idx)
-            h = 1.0_wp / real(n - 1, wp)
-            allocate(u(n, n), u_ex(n, n), rhs(n, n), lap(n, n))
-            u = 0.0_wp
-            do j = 1, n
-                y = real(j - 1, wp) * h
-                do i = 1, n
-                    x = real(i - 1, wp) * h
-                    ! Shifted phase so x=0 is non-zero and truly tests wrap-around coupling
-                    u_ex(i, j) = cos(2.0_wp * pi * x) * sin(pi * y)
-                    rhs(i, j) = -5.0_wp * pi * pi * u_ex(i, j)
-                end do
-            end do
-            call init_mg_workspace(ws, n, n)
-            call solve_helmholtz_parallel( &
-                u, rhs, h, 0.0_wp, ws, rel_tol, max_cycles, cycs(idx), periodic_x=.true.)
-            call free_mg_workspace(ws)
-            errs(idx) = sqrt(sum((u - u_ex)**2) / real(n * n, wp))
-            seam_diff = max(seam_diff, maxval(abs(u(1, :) - u(n, :))))
-            call calc_2dlaplacian_parallel(u_ex, n, n, h, h, lap, periodic_x=.true.)
-            seam_diff = max(seam_diff, maxval(abs(lap(1, :) - lap(n, :))))
-            deallocate(u, u_ex, rhs, lap)
-        end do
-
-        ord = log(errs(1) / errs(2)) / log(2.0_wp)
-        write(*, '(a,i2,a,i2,a,es10.3,a,f6.3,a,es9.2)') &
-            '  cycles(33,65)=', cycs(1), ',', cycs(2), '  L2(65)=', errs(2), &
-            '  order=', ord, '  seam_diff=', seam_diff
-        if (ord < 1.9_wp .or. ord > 2.1_wp .or. seam_diff > 1.0e-12_wp) then
-            write(*, '(a)') '  FAIL: Periodic-x MMS check failed.'
-            passed = .false.
-        end if
-    end subroutine check_periodic_x_mms
-
-    subroutine check_thermal_bc(passed)
-        logical, intent(inout) :: passed
-        integer, parameter :: nx = 9, ny = 9
-        real(wp) :: T(nx, ny), err_bc
-        integer :: i, j
-
-        do j = 1, ny
-            do i = 1, nx
-                T(i, j) = real(i + 10 * j, wp)
-            end do
-        end do
-        call enforce_thermal_bc(T, nx, ny, 'side_heated')
-        err_bc = max(maxval(abs(T(1, :) - 1.0_wp)), maxval(abs(T(nx, :))))
-        err_bc = max(err_bc, maxval(abs(T(:, 1) - T(:, 2))), maxval(abs(T(:, ny) - T(:, ny - 1))))
-
-        do j = 1, ny
-            do i = 1, nx
-                T(i, j) = real(i + 10 * j, wp)
-            end do
-        end do
-        call enforce_thermal_bc(T, nx, ny, 'rayleigh_benard', periodic_x=.true.)
-        err_bc = max(err_bc, maxval(abs(T(:, 1) - 1.0_wp)), maxval(abs(T(:, ny))))
-        err_bc = max(err_bc, maxval(abs(T(1, :) - T(nx, :))))
-
-        write(*, '(a,es10.2)') '  max BC error=', err_bc
-        if (err_bc > 1.0e-14_wp) then
-            write(*, '(a)') '  FAIL: Extended thermal BC check failed.'
-            passed = .false.
-        end if
+        call random_number(T)
+        call enforce_thermal_bc(T, 'rayleigh_benard', .true.)
+        ok = ok .and. all(T(:, 1) == 1.0_wp) .and. all(T(:, n) == 0.0_wp) .and. all(T(1, :) == T(n, :))
+        call report(ok, 'Thermal boundary conditions')
     end subroutine check_thermal_bc
+
+    subroutine check_timestep_limit()
+        ! upwind + explicit diffusion is stable for dt * ((|vx| + |vy|) / h + 4 kappa / h^2) <= 1
+        type(ConvectionSolver2D) :: solver
+        real(wp) :: speed
+        logical :: ok
+        integer :: k
+
+        solver%nx = 17
+        solver%ny = 17
+        call solver%initialize()
+        ok = .true.
+        do k = -2, 8
+            speed = 2.0_wp**k / solver%h
+            solver%vx = speed
+            solver%vy = -speed
+            call solver%update_timestep(0.0_wp)
+            ok = ok .and. solver%dt * (2.0_wp * speed / solver%h + 4.0_wp / solver%h**2) <= 1.0_wp
+        end do
+        call solver%update_timestep(solver%total_time - 1.0e-9_wp)
+        ok = ok .and. solver%dt <= 1.0001e-9_wp
+        call report(ok, 'Timestep is stable and ends at total_time')
+    end subroutine check_timestep_limit
+
+    subroutine check_time_order(scheme, expected)
+        ! self-convergence of a full nonlinear run at fixed dt
+        character(len=*), intent(in) :: scheme
+        real(wp), intent(in) :: expected
+        type(ConvectionSolver2D), allocatable :: solver
+        real(wp) :: W(17, 17, 3), order
+        integer :: k, n
+        character(len=100) :: text
+
+        do k = 1, 3
+            allocate(solver)
+            solver%nx = 17
+            solver%ny = 17
+            solver%buoyancy = 1.0e4_wp
+            solver%err = 1.0e-13_wp
+            solver%time_scheme = scheme
+            call solver%initialize()
+            solver%dt = 8.0e-4_wp / 2**k
+            do n = 1, 10 * 2**k
+                call solver%update_flow()
+                call solver%execute_timestep()
+            end do
+            W(:, :, k) = solver%W
+            deallocate(solver)
+        end do
+        order = log(maxval(abs(W(:,:,1) - W(:,:,2))) / maxval(abs(W(:,:,2) - W(:,:,3)))) / log(2.0_wp)
+        write(text, '(3a,f6.3)') 'Time order of ', scheme, ': ', order
+        call report(abs(order - expected) < 0.3_wp, text)
+    end subroutine check_time_order
+
+    subroutine check_growth_rate(Pr, Ra, viscous_scheme, time_scheme)
+        ! growth of a small convection roll between free-slip plates against linear theory:
+        ! (sigma + Pr K^2) (sigma + K^2) = Pr Ra k^2 / K^2 with K^2 = k^2 + pi^2, here k = pi
+        real(wp), intent(in) :: Pr, Ra
+        character(len=*), intent(in) :: viscous_scheme, time_scheme
+        type(ConvectionSolver2D) :: solver
+        real(wp), parameter :: K2 = 2.0_wp * pi**2, amplitude = 1.0e-6_wp
+        real(wp) :: theory, sigma, x, y, W_start
+        integer :: i, j
+        character(len=100) :: text
+
+        theory = -0.5_wp * (1.0_wp + Pr) * K2 + sqrt((0.5_wp * (1.0_wp - Pr) * K2)**2 + 0.5_wp * Pr * Ra)
+
+        solver%nx = 65
+        solver%ny = 33
+        solver%nu = Pr
+        solver%buoyancy = Pr * Ra
+        solver%bc_type = 'periodic_x'
+        solver%viscous_scheme = viscous_scheme
+        solver%time_scheme = time_scheme
+        solver%advection_scheme = 'upwind2'
+        call solver%initialize()
+        do j = 1, solver%ny
+            y = (j - 1) * solver%h
+            do i = 1, solver%nx
+                x = modulo(i - 1, solver%nx - 1) * solver%h
+                solver%T(i, j) = 1.0_wp - y + amplitude * cos(pi * x) * sin(pi * y)
+                solver%W(i, j) = amplitude * K2 * (theory + K2) / pi * sin(pi * x) * sin(pi * y)
+            end do
+        end do
+
+        W_start = maxval(abs(solver%W))
+        call run(solver)
+        sigma = log(maxval(abs(solver%W)) / W_start) / solver%total_time
+        write(text, '(3a,f7.3,a,f7.3)') 'Roll growth rate, ', viscous_scheme, ': ', sigma, ', theory ', theory
+        ! sigma is a small difference of terms of size K^2, so that sets the scale of its error
+        call report(abs(sigma - theory) < 2.5e-3_wp * K2, text)
+    end subroutine check_growth_rate
+
+    subroutine run(solver)
+        type(ConvectionSolver2D), intent(inout) :: solver
+        real(wp) :: time
+
+        time = 0.0_wp
+        do while (time < solver%total_time * (1.0_wp - 1.0e-12_wp))
+            call solver%update_flow()
+            call solver%update_timestep(time)
+            call solver%execute_timestep()
+            time = time + solver%dt
+        end do
+        call solver%update_flow()
+    end subroutine run
+
+    subroutine check_heated_cavity()
+        ! no-slip and insulated walls: steady benchmark of de Vahl Davis (1983), Pr = 0.71, Ra = 1e4
+        real(wp), parameter :: vx_ref = 16.178_wp, vy_ref = 19.617_wp
+        type(ConvectionSolver2D) :: solver
+        real(wp) :: vx(2), vy(2)    ! peaks on both sides, equal by symmetry
+        character(len=100) :: text
+
+        solver%nx = 33
+        solver%ny = 33
+        solver%nu = 0.71_wp
+        solver%buoyancy = 7.1e3_wp
+        solver%bc_type = 'no_slip'
+        solver%thermal_bc = 'side_heated'
+        solver%Tinit = 'linear'
+        solver%total_time = 0.3_wp
+        call solver%initialize()
+        call run(solver)
+        vx = [maxval(solver%vx(17, :)), -minval(solver%vx(17, :))]
+        vy = [maxval(solver%vy(:, 17)), -minval(solver%vy(:, 17))]
+        write(text, '(a,2f7.3,a,2f7.3)') 'Side-heated cavity, Ra=1e4: vx=', vx, ', vy=', vy
+        ! an error at a single wall moves the peaks by less than 1 %, but breaks the symmetry
+        call report(all(abs([vx / vx_ref, vy / vy_ref] - 1.0_wp) < 0.01_wp) &
+            .and. abs(vx(1) / vx(2) - 1.0_wp) < 1.0e-4_wp, text)
+    end subroutine check_heated_cavity
+
+    subroutine check_lid_driven_cavity()
+        ! moving wall: steady benchmark of Ghia et al. (1982), Re = 100, smallest vx on x = 1/2
+        real(wp), parameter :: vx_ref = -0.2109_wp
+        type(ConvectionSolver2D) :: solver
+        real(wp) :: vx
+        character(len=100) :: text
+
+        solver%nx = 33
+        solver%ny = 33
+        solver%nu = 0.01_wp
+        solver%solve_T = .false.
+        solver%bc_type = 'no_slip'
+        solver%u_lid = 1.0_wp
+        solver%total_time = 20.0_wp
+        call solver%initialize()
+        call run(solver)
+        vx = minval(solver%vx(17, :))
+        write(text, '(a,f7.4)') 'Lid-driven cavity, Re=100: vx=', vx
+        call report(abs(vx / vx_ref - 1.0_wp) < 0.05_wp, text)
+    end subroutine check_lid_driven_cavity
 
 end program test_poisson_mms

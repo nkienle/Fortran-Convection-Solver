@@ -1,14 +1,12 @@
-&stokes
-  nx               = 129
-  ny               = 33
-  Ra               = 1.0e5
-  a_adv            = 0.4
-  a_dif            = 0.2
-  total_time       = 0.2
-  err              = 1.0e-6
-  Tinit            = 'cosine'
-  thermal_bc       = 'rayleigh_benard'
+! For the program stokes_convection. Benchmark case 1a of Blankenbach et al. (1989), steady state:
+! Nusselt number 4.884, rms velocity 42.86
+&inputs
+  nx               = 65
+  ny               = 65
+  buoyancy         = 1.0e4     ! Ra
+  total_time       = 0.5
+  err              = 1.0e-5
+  Tinit            = 'linear'
   advection_scheme = 'upwind2'
-  max_mg_cycles    = 500
-  log_every        = 10
+  log_every        = 50
 /

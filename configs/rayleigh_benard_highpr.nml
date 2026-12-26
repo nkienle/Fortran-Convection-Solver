@@ -1,24 +1,19 @@
+! Rayleigh-Benard convection with implicit viscosity, Pr = 100, Ra = 1e5
 &inputs
-  mode             = 'rayleigh_benard'
   bc_type          = 'free_slip'
   thermal_bc       = 'rayleigh_benard'
   viscous_scheme   = 'implicit'
   nx               = 129
   ny               = 33
-  Pr               = 100.0
-  Ra               = 1.0e5
+  nu               = 100.0     ! Pr
+  buoyancy         = 1.0e7     ! Pr*Ra
   a_adv            = 0.4
   a_dif            = 0.2
   total_time       = 0.2
   err              = 1.0e-5
   Tinit            = 'cosine'
-  use_enhanced     = .true.
-  mg_smoother      = 'rbgs_omp'
-  mg_restriction   = 'fullweight'
-  mg_omega         = 1.0
   advection_scheme = 'upwind2'
   time_scheme      = 'euler'
   snapshot_every   = 0
   log_every        = 5
-  max_mg_cycles    = 500
 /

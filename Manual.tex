@@ -1,0 +1,516 @@
+\documentclass[12pt]{article}
+\usepackage{graphicx, amsmath, xcolor, amssymb}
+\usepackage{amsfonts}
+\usepackage{enumitem}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[british]{babel}
+\usepackage{lmodern}
+\usepackage{booktabs,tabularx,array}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\setlist[itemize]{noitemsep}    % tight spacing in itemize
+\setlist[enumerate]{noitemsep}  % tight spacing in enumerate
+\usepackage[
+   top=10mm,
+   bottom=20mm,
+   left=20mm,
+   right=20mm]{geometry}
+
+\newcommand{\Ra}{\mathit{Ra}}
+\newcommand{\Pran}{\mathit{Pr}}
+\newcommand{\Rey}{\mathit{Re}}
+\newcommand{\Nus}{\mathit{Nu}}
+\newcommand{\vu}{\mathbf{v}}
+\newcommand{\pd}[2]{\frac{\partial #1}{\partial #2}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+\begin{center}
+    \LARGE\textbf{\textcolor{magenta}{ A Multigrid Solver for 2D Convection}}
+\end{center}
+
+\noindent We first describe the individual components that make up the main solver logic. Then we consider some concrete problems, most of which reduce to only two operations: timestepping a field and solving a Poisson equation.
+
+\section{Basic equations}
+We start from the (incompressible, finite Prandtl number) Navier-Stokes and advection-diffusion equations, including Coriolis and thermal buoyancy forces:
+\begin{align}
+\pd{\vu}{t} + \vu\cdot\nabla\vu &= -\frac{1}{\rho}\nabla p + \nu\nabla^2\vu - 2\,\mathbf\Omega \times \vu + g\alpha (T-T_0)\hat{\mathbf y}, \\
+\pd{T}{t} + \vu\cdot\nabla T &= \kappa \nabla^2 T + Q, \\
+\nabla\cdot\vu &= 0 ,
+\end{align}
+where $\vu=(v_x,v_y)$ is the velocity, $p$ the pressure, $\rho$ the density, $\nu$ the kinematic viscosity, $\kappa$ the thermal diffusivity, $g$ gravitational acceleration, $\alpha$ the thermal expansion coefficient, $T_0$ a reference temperature, $\mathbf{\Omega}$ the angular velocity of the rotating reference frame and $Q$ an internal heat source. Note that buoyancy forces are modelled by the Boussinesq approximation, so $\rho$ is assumed constant except in the gravitational force contribution. \newline
+After non-dimensionalization (length in units of the domain depth $D$, temperature in units of the imposed difference $\Delta T$, time in units of the thermal diffusion time $D^2/\kappa$, and velocity in units $\kappa/D$)
+and setting $Q=0$ we reach the equations below. The Coriolis force also drops out: for rotation about the axis normal to the plane it is a pure gradient and is absorbed into the pressure.
+\begin{align}
+\pd{\vu}{t} + \vu\cdot\nabla\vu &= -\nabla p + \Pran\,\nabla^2\vu + \Pran\Ra\,T\hat{\mathbf y}, \\
+\pd{T}{t} + \vu\cdot\nabla T &= \nabla^2 T, \label{eq:T}\\
+\nabla\cdot\vu &= 0 .
+\end{align}
+The two control parameters are the Prandtl and Rayleigh numbers,
+\begin{equation}
+\Pran = \frac{\nu}{\kappa}, \qquad \Ra = \frac{g\alpha\,\Delta T\,D^3}{\nu\kappa}.
+\end{equation}
+Incompressibility holds automatically
+when using a scalar streamfunction to define our two velocity components: $v_x=\partial S/\partial y$, $v_y=-\partial S/\partial x$. Taking the curl of the 2D momentum (Navier-Stokes) equation makes the pressure gradient disappear. The momentum equation then becomes one equation for the single vorticity component $\omega = \omega_z = \pd{v_y}{x}-\pd{v_x}{y} = -\nabla^2S$, and we reach the streamfunction-vorticity formulation:
+\begin{equation}
+\pd{\omega}{t} + \vu\cdot\nabla \omega = \Pran\,\nabla^2 \omega + \Pran\,\Ra\,\pd{T}{x}. \label{eq:W}
+\end{equation}
+The code solves the slightly more general system
+\begin{equation}
+\pd{\omega}{t} + \vu\cdot\nabla \omega = \nu\nabla^2 \omega + \beta\,\pd{T}{x}, \qquad
+\pd{T}{t} + \vu\cdot\nabla T = \kappa\nabla^2 T, \qquad \nabla^2 S = -\omega,
+\label{eq:general}
+\end{equation}
+so a new problem often needs only new values of $\nu$, $\kappa$ and $\beta$
+(\texttt{nu}, \texttt{kappa} and \texttt{buoyancy} in the code). Importantly, these are dimensionless coefficients, not the physical constants from above.
+
+\section{How the solver works}
+
+Note that the array \texttt{W} in the code stores $W=\nabla^2 S=-\omega$, so the
+code's vorticity equation is the negative of the first equation in
+\eqref{eq:general}. The temperature, streamfunction and velocity are unchanged. Only the saved vorticity (\texttt{Wfinal.dat}) needs a sign flip to give $\omega$.
+
+\subsection{Central logic}
+The rectangular domain is partitioned into a uniform grid with equal spacing $h$ in both directions. It has height 1, so $h=1/(n_y-1)$, and width $(n_x-1)\,h$. Diffusion, velocity and buoyancy use central differences, and advection uses upwinding. In time step $k$ we do the following (simplified):
+\begin{enumerate}
+  \item Solve $\nabla^2 S^k = -\omega^{k}$ for the streamfunction $S^k$.
+  \item Differentiate $S^k$ (FD) to obtain the velocity $\vu^k$.
+  \item Evaluate step size as well as diffusion, advection and buoyancy terms.
+  \item Advance $T^{k}\rightarrow T^{k+1}$ and $\omega^{k} \rightarrow \omega^{k+1}$, then apply boundary conditions.
+\end{enumerate}
+Starting from the initial fields, this is repeated until the time \texttt{total\_time} is reached. A final flow solve then makes the saved fields consistent with each other.
+
+\subsection{Timestepping}
+The step size is limited by diffusion and advection due to stability,
+\begin{equation}
+\frac{1}{\Delta t} = \frac{\max\left(|v_x|+|v_y|\right)}{a_{\mathrm{adv}}\,h}
++ \frac{\max(\nu,\kappa)}{a_{\mathrm{dif}}\,h^2}, \label{eq:dt}
+\end{equation}
+with $a_{\mathrm{dif}}=0.2$ and $a_{\mathrm{adv}}=0.4$ by default. When temperature
+is not solved, $\kappa$ is left out. The step never exceeds 0.1, which only matters for
+inviscid flow at rest, and the last step is shortened to finish exactly at the end time.
+
+The two limits are added because both processes act at the same point. First order
+upwinding with Euler steps is stable if
+\begin{equation}
+\Delta t\left(\frac{|v_x|+|v_y|}{h} + \frac{4\nu}{h^2}\right) \le 1, \label{eq:stability}
+\end{equation}
+and likewise for $\kappa$. Taking only the smaller of the two separate limits can violate this
+when they are of similar size, that is for $|\vu|h/\nu\approx2$. With \eqref{eq:dt} the condition holds for any
+$a_{\mathrm{adv}}\le1$ and $a_{\mathrm{dif}}\le\frac14$. Second order upwinding with Runge-Kutta steps
+needs $a_{\mathrm{adv}}\le\frac12$ and $a_{\mathrm{dif}}\le\frac14$. The defaults are safe for both.
+
+\qquad 
+
+\noindent At $t=0$ there is no flow and $T^0$ is set by
+\texttt{Tinit}. The first step needs no special treatment: the Poisson solve returns $S=0$, so
+advection vanishes and an Euler step reduces to
+\begin{equation}
+T^1 = T^0 + \Delta t\,\kappa\nabla^2_h T^0, \qquad \omega^1 = \Delta t\,\beta\,\delta_x T^0 ,
+\end{equation}
+where $\nabla^2_h$ is the five-point
+Laplacian and $\delta_x T = (T_{i+1,j}-T_{i-1,j})/2h$. With a moving lid, the wall
+vorticity also diffuses into the interior.
+
+\qquad 
+
+\noindent In general, one step of explicit (forward) Euler is
+\begin{align}
+  T^{k+1} &= T^k + \Delta t\left[\kappa\nabla^2_h T^k - \vu^k\cdot\nabla_h T^k\right], \label{eq:eulerT}\\
+  \omega^{k+1} &= \omega^k + \Delta t\left[\nu\nabla^2_h \omega^k - \vu^k\cdot\nabla_h \omega^k + \beta\,\delta_x T^k\right], \label{eq:eulerw}
+  \end{align}
+where $\vu\cdot\nabla_h$ denotes the upwind differences of Section~\ref{sec:upwind}.
+
+\qquad
+
+\noindent Second order (Heun, the default) and fourth order Runge-Kutta
+evaluate the right-hand sides of \eqref{eq:eulerT} and \eqref{eq:eulerw} at two or
+four stages, each with its own Poisson solve. In all three schemes a stage starts from the slope
+of the stage before it. With $y=(T,\omega)$ and right-hand side $F$ they can be written as one loop,
+\begin{equation}
+k_s = F\left(y^k + a_s\,\Delta t\,k_{s-1}\right), \qquad
+y^{k+1} = y^k + \Delta t\sum_s b_s\,k_s ,
+\end{equation}
+with $a=(0)$, $b=(1)$ for Euler, $a=(0,1)$, $b=(\frac12,\frac12)$ for Heun and
+$a=(0,\frac12,\frac12,1)$, $b=(\frac16,\frac13,\frac13,\frac16)$ for fourth order. Second order upwinding
+should be paired with these, since with explicit Euler it can be unstable when
+advection dominates.
+
+\paragraph{Implicit viscosity.} When $\nu$ is large the diffusion limit becomes
+severe. The solver can then treat viscosity implicitly (with Euler steps), which
+replaces \eqref{eq:eulerw} by
+\begin{equation}
+\left(\nabla^2_h - \frac{1}{\nu\Delta t}\right) \omega^{k+1}
+= -\frac{1}{\nu\Delta t}\left(\omega^k - \Delta t\left[\vu\cdot\nabla_h \omega
+- \beta\,\delta_x T\right]^k\right). \label{eq:implicit}
+\end{equation}
+The diffusion limit then involves only $\kappa$. This option cannot be combined with no-slip walls.
+The wall vorticity \eqref{eq:thom} is taken from the previous flow solve, and this lag is unstable once
+$\nu\Delta t\gg h^2$, which is just when implicit viscosity would be useful.
+
+\subsection{Boundary conditions}
+The streamfunction is zero on all walls. With periodic sides this applies to the
+top and bottom only. Free-slip walls have $\omega=0$. On a no-slip wall the
+vorticity is estimated from the streamfunction with Thom's
+formula,
+\begin{equation}
+\omega_{\mathrm{wall}} = -\frac{2\,(S_{\mathrm{in}}+hU_{\text{wall}})}{h^2}, \label{eq:thom}
+\end{equation}
+where $S_{\mathrm{in}}$ is the value one grid point inside the wall. Temperature is fixed on the hot and cold walls. On an insulated wall the normal
+derivative is zero. Setting the one-sided second order difference
+$(-3T_{\mathrm{wall}}+4T_1-T_2)/2h$ to zero, with $T_1$ and $T_2$ the next two points inside, gives
+\begin{equation}
+T_{\mathrm{wall}} = \frac{4T_1-T_2}{3}. \label{eq:insulated}
+\end{equation}
+Simply copying $T_1$ would be first order accurate and would limit the accuracy of the whole solution.
+
+\subsection{Upwinding}
+\label{sec:upwind}
+
+Central differences for advection tend to produce spurious oscillations when
+flow dominates diffusion. Upwinding takes information from the side the flow
+comes from. For $v_x>0$ the two options are
+\begin{align}
+\text{first order:} \qquad & v_x\,\pd{f}{x} \approx v_x\,\frac{f_i-f_{i-1}}{h}, \\
+\text{second order:} \qquad & v_x\,\pd{f}{x} \approx v_x\,\frac{3f_i-4f_{i-1}+f_{i-2}}{2h},
+\end{align}
+and similarly for $v_x<0$ and for $v_y$ in $y$. The first order scheme is very robust but
+behaves like extra diffusion of size $|v_x|h/2$, which smears sharp features. The
+second order scheme is much more accurate. It drops to first order next to a
+wall when the wider stencil would reach outside the grid. Second order is the default.
+
+The code computes both with one formula. If $f_1$ and $f_2$ are the first and second neighbours on the
+side the flow comes from, then
+\begin{equation}
+|v|\,\frac{(f-f_1) + w\,(f-2f_1+f_2)}{h}, \qquad w = 0 \text{ (first order) or } \tfrac12 \text{ (second order)}.
+\end{equation}
+A ghost point outside a wall gets the linear extrapolation $f_2=2f_1-f$. The second bracket is then zero,
+which gives the drop to first order without a special case in the loop.
+
+\subsection{Poisson solver}
+
+The streamfunction equation in \eqref{eq:general} and the implicit step \eqref{eq:implicit} are both of the form
+\begin{equation}
+(\nabla^2 - c)\,\phi = f,
+\end{equation}
+with $c=0$ for the streamfunction (a Poisson equation) and $c=1/(\nu\Delta t)$ for the implicit step. We replace the second derivatives with the five-point finite difference stencil and solve iteratively, correcting the current guess point by point using the local residual. Each pass over the grid is called a smoothing sweep, because it quickly removes the short-wavelength part of the error. We use Gauss-Seidel, which updates each point at once using the newest neighbouring values,
+\begin{equation}
+\phi_{ij} \leftarrow (1-\lambda)\,\phi_{ij} + \lambda\,
+\frac{\phi_{i-1,j}+\phi_{i+1,j}+\phi_{i,j-1}+\phi_{i,j+1}-h^2 f_{ij}}{4+c\,h^2},
+\end{equation}
+where $\lambda=1.15$ is a relaxation factor. This slight over-relaxation saves one or two V-cycles compared with $\lambda=1$.
+Another approach would be a Jacobi iteration, where in each sweep we would first calculate all residuals and then update all points. The points are visited in red-black order: colour the grid like a chessboard, update all red points and then all black points. This also avoids data races in parallel.
+
+\subsection{Multigrid V-cycle}
+Smoothing alone is slow, because long-wavelength errors decay very slowly. On a coarser grid the same errors look short. So instead of smoothing on the fine grid every time, we pass the residual to a coarser grid, solve for the error there, and repeat this on even coarser grids.
+Starting from the current guess on the fine grid:
+\begin{enumerate}
+  \item Smooth with two sweeps.
+  \item Compute the residual $R=(\nabla^2_h - c)\,\phi-f$.
+  \item Approximate (restrict) $R$ on a coarser grid with spacing $2h$, using a weighted average of nine neighbouring points.
+  \item Solve $(\nabla^2_{2h}-c)\,e=R$ for the error $e$, starting from $e=0$, by applying these same steps on the coarse grid. The coarsest grid, with at most 5 points along its shorter side, is simply smoothed until converged.
+  \item Interpolate (prolongate) $e$ back to the finer grid and update $\phi\leftarrow\phi-e$.
+  \item Smooth with two more sweeps.
+\end{enumerate}
+V-cycles repeat until the residual has fallen below a set fraction of the
+right-hand side (\texttt{err}, $10^{-3}$ by default) or, after
+\texttt{max\_mg\_cycles} cycles, the program stops with an error. Each solve starts from the previous solution, so one cycle per step is often enough. The number of cycles needed
+barely grows as the grid is refined. To allow repeated halving, $n_x-1$ and $n_y-1$
+must contain enough factors of two, for example 65, 129 or 257 points.
+
+Two cases measure the residual against its starting value instead of the right-hand side. For a Laplace equation the right-hand side is zero.
+In the implicit step \eqref{eq:implicit} the right-hand side is dominated by the old field
+$\omega^k/(\nu\Delta t)$, so a slow change of $\omega$ would already count as converged and be lost.
+
+\subsection{Parallel implementation}
+OpenMP shares the rows of the grid between processor cores in the difference
+operators, the smoother, the grid transfers and the time step updates. The red-black colouring enables a parallel smoother: a red point depends only on black neighbours, so all
+red points can be updated at once in parallel. To avoid excessive overhead, parallel loops switch on only for grid levels with more than 32\,768 points. Smaller runs
+therefore use one core.
+
+On large grids the speed is limited mostly by how fast memory can deliver the arrays, not by arithmetic. The code therefore
+does as much as possible in one pass: diffusion and advection of a field share one loop, and so do the residual
+and its norm. More threads help only up to a point. On a processor with fast and slow cores, use one thread per fast core
+(\texttt{OMP\_NUM\_THREADS}).
+
+\subsection{Cost of a run}
+\label{sec:cost}
+Halving $h$ gives four times as many points. It also needs twice as many steps if advection
+limits $\Delta t$ and four times as many if diffusion does. A run then takes 8 to 16 times longer, so the
+grid should be no finer than the problem needs. Three settings help:
+\begin{itemize}
+  \item With first order upwinding and Euler steps, $a_{\mathrm{adv}}=0.8$ is safe and almost halves the number of steps
+  when advection dominates.
+  \item Second order upwinding with \texttt{rk2} costs about 1.5 times more per step, but is far more accurate
+  on the same grid. For $\Ra=10^6$, $\Pran=1$ and free-slip walls on $129\times65$ points the rms velocity at $t=0.1$ is 1009 with second order and 629 with first order. Second order on $257\times129$ points gives 981.
+  \item Snapshots are text files, about 4\,MB each on $1025\times257$ points. Choose \texttt{snapshot\_every} to get
+  around 100 of them.
+\end{itemize}
+
+\subsection{Flags and Outputs}
+Settings are read from the \texttt{\&inputs} list in \texttt{parameters.nml}, or in a
+file named on the command line. Anything left out keeps its default.
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{lLl}
+\toprule
+Flag & Meaning and options & Default \\
+\midrule
+\texttt{nx}, \texttt{ny} & grid points in $x$ and $y$ & 257, 65 \\
+\texttt{nu}, \texttt{kappa} & $\nu$ and $\kappa$ & 1, 1 \\
+\texttt{buoyancy} & $\beta$ & $10^6$ \\
+\texttt{solve\_T} & solve the temperature equation & true \\
+\texttt{total\_time} & end time & 0.1 \\
+\midrule
+\texttt{bc\_type} & \texttt{free\_slip} (all walls), \texttt{no\_slip} (all walls) or \texttt{periodic\_x} (periodic sides, free-slip top and bottom) & \texttt{free\_slip} \\
+\texttt{u\_lid} & top wall speed, needs \texttt{no\_slip} & 0 \\
+\texttt{thermal\_bc} & \texttt{rayleigh\_benard} (hot bottom, cold top, insulated or periodic sides) or \texttt{side\_heated} (hot left, cold right, insulated top and bottom) & \texttt{rayleigh\_benard} \\
+\texttt{Tinit} & starting temperature: \texttt{cosine} (1.5 waves in $x$, or 2 with periodic sides), \texttt{linear} (falls from left to right) or \texttt{random} & \texttt{cosine} \\
+\midrule
+\texttt{time\_scheme} & \texttt{euler}, \texttt{rk2} or \texttt{rk4} & \texttt{rk2} \\
+\texttt{viscous\_scheme} & \texttt{explicit} or \texttt{implicit} (needs \texttt{euler}, not with \texttt{no\_slip}) & \texttt{explicit} \\
+\texttt{advection\_scheme} & \texttt{upwind1} or \texttt{upwind2} & \texttt{upwind2} \\
+\texttt{a\_dif}, \texttt{a\_adv} & time step factors in \eqref{eq:dt} & 0.2, 0.4 \\
+\midrule
+\texttt{err} & relative residual at which a solve stops & $10^{-3}$ \\
+\texttt{max\_mg\_cycles} & limit on V-cycles per solve & 500 \\
+\midrule
+\texttt{log\_every} & steps between speed records & 1 \\
+\texttt{snapshot\_every} & steps between temperature snapshots, 0 is off & 0 \\
+\texttt{snapshot\_dir} & folder for snapshots & \texttt{dynamic\_data} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\noindent\textbf{Outputs:} the largest speed over time (\texttt{vmax\_t.dat}), the
+temperature snapshots, and the final fields $S$ (\texttt{S.dat}), $T$
+(\texttt{Tfinal.dat}) and $W=-\omega$ (\texttt{Wfinal.dat}). Two scripts read these files: \texttt{diagnostics.py}
+prints the Nusselt number and velocities used in Section~\ref{sec:status}, and \texttt{plot.py} plots the fields or animates the snapshots.
+Invalid settings, solves that do not converge and solutions that blow up stop the program with an error.
+
+\newpage
+\section{Problems}
+
+In each case we state the equations, the boundary conditions and something to
+test against. Here $L$ is the width of the domain, whose height is 1.
+
+\subsection{Rayleigh-B\'enard convection}
+
+A fluid layer is heated from below: $T=1$ at $y=0$ and $T=0$ at $y=1$. The sides
+are insulated ($\partial T/\partial x=0$) or periodic. This is system
+\eqref{eq:general} with $\nu=\Pran$, $\kappa=1$ and $\beta=\Pran\,\Ra$.
+
+\paragraph{Walls.} All walls have $S=0$. A free-slip wall also has $W=0$. On a
+no-slip wall moving with speed $U$ we know $\partial S/\partial y=U$, but not $W$.
+For the top wall, which is grid row $N$, expand $S$ one point inwards:
+\begin{equation}
+S_{i,N-1} = S_{i,N} - h\,U + \tfrac12 h^2\,\partial_{yy}S + O(h^3).
+\end{equation}
+Since $S_{i,N}=0$ and $W=\partial_{yy}S$ on the wall, we get Thom's
+formula~\cite{thom}
+\begin{equation}
+W_{i,N} = \frac{2\,(S_{i,N-1}+hU)}{h^2}.
+\end{equation}
+
+\paragraph{Onset of convection.} With no flow, heat is conducted and $T=1-y$.
+Write $T=1-y+\theta$ and drop products of small quantities:
+\begin{equation}
+\pd{\theta}{t} = \nabla^2\theta + v, \qquad
+\pd{W}{t} = \Pran\,\nabla^2 W - \Pran\,\Ra\,\pd{\theta}{x}.
+\end{equation}
+For free-slip walls try a single roll,
+\begin{equation}
+S = A\,e^{\sigma t}\sin kx\,\sin\pi y, \qquad \theta = B\,e^{\sigma t}\cos kx\,\sin\pi y,
+\qquad K^2=k^2+\pi^2,
+\end{equation}
+with $k=m\pi/L$ for insulated sides or $k=2\pi m/L$ for periodic ones. The first
+equation gives $B=-kA/(\sigma+K^2)$. Substituting into the second gives
+\begin{equation}
+(\sigma+\Pran\,K^2)(\sigma+K^2) = \frac{\Pran\,\Ra\,k^2}{K^2}. \label{eq:growth}
+\end{equation}
+Rolls grow when $\Ra>K^6/k^2$. The smallest such value over all $k$ is
+$\Ra_c = 27\pi^4/4\approx 657.5$, at $k=\pi/\sqrt2$. Comparing a simulated growth
+rate with \eqref{eq:growth} is a sharp test of the code.
+
+\paragraph{Heat transport.} A natural quantity to plot is the Nusselt number, the
+heat flux relative to pure conduction:
+\begin{equation}
+\Nus = -\frac1L\int_0^L \left.\pd{T}{y}\right|_{y=0} dx .
+\end{equation}
+
+\subsection{Low Prandtl number}
+
+For liquid metals $\Pran$ is small, the flow is fast and inertia matters. It helps
+to measure time in free-fall units, $\sqrt{D/(g\alpha\Delta T)}$, instead. The
+equations keep the form \eqref{eq:general} with
+\begin{equation}
+\nu=\sqrt{\Pran/\Ra}, \qquad \kappa = 1/\sqrt{\Ra\,\Pran}, \qquad \beta = 1,
+\end{equation}
+so velocities stay of order one for any $\Ra$.
+
+\subsection{The zero Prandtl number limit}
+
+Write $T=1-y+\theta$ as before, with $\theta=0$ at the top and bottom. Measure
+time in viscous units and rescale:
+$t=\tilde t/\Pran$, $(S,W,\vu,\theta)=\Pran\,(\tilde S,\tilde W,\tilde\vu,\tilde\theta)$.
+Substituting into the full equations for $W$ and $\theta$ gives, exactly,
+\begin{align}
+\pd{\tilde W}{\tilde t} + \tilde\vu\cdot\nabla\tilde W &= \nabla^2\tilde W - \Ra\,\pd{\tilde\theta}{x}, \\
+\Pran\left(\pd{\tilde\theta}{\tilde t} + \tilde\vu\cdot\nabla\tilde\theta\right) - \tilde v &= \nabla^2\tilde\theta .
+\end{align}
+As $\Pran\to0$ the second equation becomes a Poisson equation,
+\begin{equation}
+\nabla^2\tilde\theta = -\tilde v = \pd{\tilde S}{x}.
+\end{equation}
+Temperature now follows the flow instantly, and only the vorticity is stepped in
+time~\cite{thual}. The linear growth rate is $\tilde\sigma = \Ra\,k^2/K^4 - K^2$.
+
+\paragraph{A warning.} For one free-slip roll, $\tilde W=-K^2\tilde S$. Then
+$\tilde\vu\cdot\nabla\tilde W = -K^2\,\tilde\vu\cdot\nabla\tilde S = 0$, because the
+flow runs along lines of constant $\tilde S$. The linear solution therefore solves
+the full equations, and if $\tilde\sigma>0$ it grows for ever. A steady state seen in a simulation of
+this case can come purely from the upwinding. Use no-slip walls, or a small
+non-zero $\Pran$, and check that results survive grid refinement.
+
+\subsection{Infinite Prandtl number}
+
+This describes very viscous flow, such as convection in the Earth's mantle.
+Divide \eqref{eq:W} by $\Pran$ and let $\Pran\to\infty$. All inertia disappears:
+\begin{equation}
+\nabla^2 W = \Ra\,\pd{T}{x}, \qquad \nabla^2 S = W, \qquad
+\pd{T}{t} + \vu\cdot\nabla T = \nabla^2 T .
+\end{equation}
+The flow is found from the temperature by two Poisson solves, and only $T$ is
+stepped in time. With free-slip walls ($W=S=0$) the two solves are independent.
+No-slip walls couple them and need an extra iteration. The program \texttt{stokes\_convection} covers free-slip and
+periodic sides, with forward Euler steps for $T$. It reads the same \texttt{\&inputs} list, with $\Ra$ given as \texttt{buoyancy}. A
+standard test is case 1a of Blankenbach et al.~\cite{blankenbach}: a steady roll in a square box at $\Ra=10^4$. The linear growth rate is
+\begin{equation}
+\sigma = \frac{\Ra\,k^2}{K^4} - K^2,
+\end{equation}
+the same expression as at $\Pran=0$, but measured in thermal rather than viscous
+time.
+
+\subsection{Side-heated cavity}
+
+Now $T=1$ on the left wall and $T=0$ on the right, with insulated top and bottom
+and no-slip walls all round. The equations are those of Rayleigh-B\'enard
+convection, but fluid moves for any $\Ra>0$. The standard square cavity results at
+$\Pran=0.71$ are those of de Vahl Davis~\cite{davis}.
+
+\subsection{Lid-driven cavity}
+
+Drop temperature ($\beta=0$), set $\nu=1/\Rey$, and slide the top wall with speed
+1. Only the $W$ and $S$ equations remain, with Thom's formula on the walls. The
+usual reference is Ghia, Ghia and Shin~\cite{ghia}.
+
+\subsection{Possible extensions}
+
+\paragraph{Convection in a porous medium.} Darcy's law replaces the momentum
+equation: $\vu=-\nabla p+\Ra\,T\,\hat{\mathbf y}$, where $\Ra$ now involves the
+permeability. Removing the pressure as before gives
+\begin{equation}
+\nabla^2 S = -\Ra\,\pd{T}{x}.
+\end{equation}
+With the roll above, $\sigma=\Ra\,k^2/K^2-K^2$, so convection starts at
+$\Ra_c=4\pi^2$~\cite{horton,lapwood}. This needs one Poisson solve per evaluation.
+
+\paragraph{Salt and heat together.} Add a salt concentration $C$ that also
+changes the density:
+\begin{align}
+\pd{W}{t}+\vu\cdot\nabla W &= \Pran\,\nabla^2W - \Pran\left(\Ra_T\pd{T}{x}-\Ra_S\pd{C}{x}\right), \\
+\pd{C}{t}+\vu\cdot\nabla C &= \frac{1}{\mathit{Le}}\,\nabla^2 C .
+\end{align}
+The Lewis number $\mathit{Le}$ is the ratio of the heat and salt diffusivities.
+Warm salty water above cold fresh water can form thin salt fingers.
+
+\section{Current status}
+\label{sec:status}
+
+\begin{table}[ht]
+\centering
+\begin{tabularx}{\textwidth}{llL}
+\toprule
+Problem & Stepped in time & What the code needs \\
+\midrule
+Rayleigh-B\'enard, finite $\Pran$ & $W$, $T$ & Available. No-slip plates cannot yet be combined with periodic sides. \\
+Side-heated cavity & $W$, $T$ & Available. \\
+Lid-driven cavity & $W$ & Available. \\
+Infinite $\Pran$ & $T$ & Available as a separate program, free-slip or periodic only. \\
+Zero $\Pran$ & $W$ & New mode. Insulated sides also need gradient conditions in multigrid. \\
+Porous medium & $T$ & New mode. \\
+Salt and heat & $W$, $T$, $C$ & A second transported field. \\
+\bottomrule
+\end{tabularx}
+\caption{What each problem needs from the code.}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\begin{tabularx}{\textwidth}{Lll}
+\toprule
+Check & Solver & Expected \\
+\midrule
+Side-heated cavity, $\Ra=10^4$, $65\times65$: largest $u$ on $x=0.5$ & 16.19 & 16.18~\cite{davis} \\
+\quad largest $v$ on $y=0.5$ & 19.56 & 19.62~\cite{davis} \\
+\quad $\Nus$ on the hot wall & 2.25 & 2.24~\cite{davis} \\
+Side-heated cavity, $\Ra=10^6$, $129\times129$: largest $u$ on $x=0.5$ & 65.59 & 64.63~\cite{davis} \\
+\quad largest $v$ on $y=0.5$ & 219.7 & 219.4~\cite{davis} \\
+\quad $\Nus$ on the hot wall & 8.91 & 8.80~\cite{davis} \\
+Lid-driven cavity, $\Rey=100$, $65\times65$: smallest $u$ on $x=0.5$ & $-0.214$ & $-0.211$~\cite{ghia} \\
+Lid-driven cavity, $\Rey=1000$, $129\times129$: smallest $u$ on $x=0.5$ & $-0.388$ & $-0.383$~\cite{ghia} \\
+Infinite $\Pran$, $\Ra=10^4$, $129\times129$: $\Nus$ & 4.90 & 4.88~\cite{blankenbach} \\
+\quad rms velocity & 42.86 & 42.86~\cite{blankenbach} \\
+Growth rate, $\Pran=1$, $\Ra=1000$, $k=\pi$, periodic, $65\times33$ & 2.61 & 2.62 \eqref{eq:growth} \\
+\bottomrule
+\end{tabularx}
+\caption{Results from the present code. All runs use second order
+upwinding, with second order Runge-Kutta except at infinite $\Pran$.}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+Input file in \texttt{configs/} & Problem and what to expect \\
+\midrule
+\texttt{rayleigh\_benard} & $\Ra=10^6$, $\Pran=1$, free-slip \\
+\texttt{rayleigh\_benard\_noslip} & $\Ra=10^5$, $\Pran=0.71$, no-slip \\
+\texttt{rayleigh\_benard\_periodic} & $\Ra=10^5$, periodic sides \\
+\texttt{rayleigh\_benard\_highpr} & $\Ra=10^5$, $\Pran=100$, implicit viscosity \\
+\texttt{low\_prandtl} & $\Ra=10^5$, $\Pran=0.025$ in free-fall units: speeds of order one \\
+\texttt{differentially\_heated\_cavity} & side-heated cavity at $\Ra=10^4$ \\
+\texttt{lid\_driven\_cavity} & $\Rey=100$ \\
+\texttt{stokes\_convection} & infinite $\Pran$, $\Ra=10^4$, for the program \texttt{stokes\_convection} \\
+\bottomrule
+\end{tabularx}
+\caption{Input files. Most take a few seconds. The benchmark files list their reference values, and the settings for the harder cases above, at the top.}
+\end{table}
+
+\noindent For smooth test solutions of the Poisson equation, halving $h$ divides
+the error by four. Between $17\times17$ and $257\times257$ points, reaching a
+relative residual of $10^{-10}$ takes 7 V-cycles.
+
+\begin{thebibliography}{9}
+\bibitem{thom} A. Thom, The flow past circular cylinders at low speeds,
+\emph{Proc. R. Soc. Lond. A} \textbf{141}, 651 (1933).
+\bibitem{davis} G. de Vahl Davis, Natural convection of air in a square cavity: a
+bench mark numerical solution, \emph{Int. J. Numer. Methods Fluids} \textbf{3},
+249 (1983).
+\bibitem{ghia} U. Ghia, K. N. Ghia and C. T. Shin, High-Re solutions for
+incompressible flow using the Navier-Stokes equations and a multigrid method,
+\emph{J. Comput. Phys.} \textbf{48}, 387 (1982).
+\bibitem{thual} O. Thual, Zero-Prandtl-number convection, \emph{J. Fluid Mech.}
+\textbf{240}, 229 (1992).
+\bibitem{blankenbach} B. Blankenbach et al., A benchmark comparison for mantle
+convection codes, \emph{Geophys. J. Int.} \textbf{98}, 23 (1989).
+\bibitem{horton} C. W. Horton and F. T. Rogers, Convection currents in a porous
+medium, \emph{J. Appl. Phys.} \textbf{16}, 367 (1945).
+\bibitem{lapwood} E. R. Lapwood, Convection of a fluid in a porous medium,
+\emph{Proc. Camb. Phil. Soc.} \textbf{44}, 508 (1948).
+\end{thebibliography}
+
+\end{document}
