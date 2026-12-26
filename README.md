@@ -70,7 +70,7 @@ Implicit viscosity (`viscous_scheme = 'implicit'`, for large $\nu$) needs `time_
 
 1. second-order convergence and V-cycle counts of the Poisson/Helmholtz solver, for walls and periodic sides,
 2. Laplace problems with inhomogeneous boundary values,
-3. the order of the upwind schemes and of the time-stepping schemes,
+3. the order of the upwind schemes, the diffusion operator and the time-stepping schemes,
 4. boundary conditions and the timestep limit,
 5. the growth rate of convection rolls against linear stability theory, with explicit and implicit viscosity,
 6. the side-heated and lid-driven cavities against published results,

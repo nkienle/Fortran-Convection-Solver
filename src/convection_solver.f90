@@ -11,7 +11,7 @@ module convection_solver
 
     public :: ConvectionSolver2D
     public :: mg_workspace, init_mg_workspace, solve_poisson
-    public :: calc_ddx, vel_from_psi, transport
+    public :: calc_ddx, vel_from_psi, diffusion, add_advection
     public :: enforce_thermal_bc, write_field
 
     ! one multigrid level: solution (or correction), right-hand side, residual
@@ -282,11 +282,14 @@ contains
         nu = merge(0.0_wp, this%nu, this%viscous_scheme == 'implicit')
         second_order = this%advection_scheme == 'upwind2'
 
-        call transport(this%vx, this%vy, this%W, this%h, nu, second_order, this%periodic, this%dWdt)
+        call diffusion(this%W, this%h, nu, this%periodic, this%dWdt)
+        call add_advection(this%vx, this%vy, this%W, this%h, second_order, this%periodic, this%dWdt)
         if (this%solve_T) then
             call calc_ddx(this%T, this%h, this%periodic, this%dTdx)
             call axpy(-this%buoyancy, this%dTdx, this%dWdt)
-            call transport(this%vx, this%vy, this%T, this%h, this%kappa, second_order, this%periodic, this%dTdt)
+
+            call diffusion(this%T, this%h, this%kappa, this%periodic, this%dTdt)
+            call add_advection(this%vx, this%vy, this%T, this%h, second_order, this%periodic, this%dTdt)
         end if
 
     end subroutine calculate_slopes
@@ -534,7 +537,7 @@ contains
 
         ny = size(S, 2)
         inv_2h = 0.5_wp / h
-        call calc_ddx(S, h, periodic, vy)
+        call calc_ddx(S, h, periodic, vy) ! reuse existing d/dx logic for dS/dx
         call zero_edges(vx)
 
         !$omp parallel do default(shared) private(j) if(size(S) > omp_threshold) schedule(static)
@@ -546,19 +549,47 @@ contains
 
     end subroutine vel_from_psi
 
-    subroutine transport(vx, vy, f, h, diffusivity, second_order, periodic, dfdt)
-        ! dfdt = diffusivity * laplacian(f) - v.grad(f), with first or second order upwinding.
+    subroutine diffusion(f, h, diffusivity, periodic, dfdt)
+        ! dfdt = diffusivity * laplacian(f) in the interior, zero on walls
+        real(wp), contiguous, intent(in) :: f(:,:)
+        real(wp), intent(in) :: h, diffusivity
+        logical, intent(in) :: periodic
+        real(wp), contiguous, intent(out) :: dfdt(:,:)
+        real(wp) :: dif
+        integer :: nx, ny, i, j
+
+        nx = size(f, 1)
+        ny = size(f, 2)
+        dif = diffusivity / h**2
+        call zero_edges(dfdt)
+
+        !$omp parallel do default(shared) private(i, j) if(nx * ny > omp_threshold) schedule(static)
+        do j = 2, ny - 1
+            do i = 2, nx - 1
+                dfdt(i, j) = dif * (f(i-1, j) + f(i+1, j) + f(i, j-1) + f(i, j+1) - 4.0_wp * f(i, j))
+            end do
+            if (periodic) then
+                dfdt(1, j) = dif * (f(nx-1, j) + f(2, j) + f(1, j-1) + f(1, j+1) - 4.0_wp * f(1, j))
+                dfdt(nx, j) = dfdt(1, j)
+            end if
+        end do
+        !$omp end parallel do
+
+    end subroutine diffusion
+
+    subroutine add_advection(vx, vy, f, h, second_order, periodic, dfdt)
+        ! dfdt = dfdt - v.grad(f) in the interior, with first or second order upwinding.
         ! Per direction, with f1 and f2 the first and second neighbour on the side the flow comes from:
         !   first order:   |v| (f - f1) / h
         !   second order:  |v| (3 f - 4 f1 + f2) / 2h  =  |v| (f - f1 + (f - 2 f1 + f2) / 2) / h
         ! Ghost points outside a wall are extrapolated linearly. The last bracket is then zero,
         ! so second order drops to first order there without a branch in the loop.
         real(wp), contiguous, intent(in) :: vx(:,:), vy(:,:), f(:,:)
-        real(wp), intent(in) :: h, diffusivity
+        real(wp), intent(in) :: h
         logical, intent(in) :: second_order, periodic
-        real(wp), contiguous, intent(out) :: dfdt(:,:)
+        real(wp), contiguous, intent(inout) :: dfdt(:,:)
         real(wp) :: row(-1:size(f, 1)+2), below(size(f, 1)), above(size(f, 1))  ! rows j, j-2, j+2
-        real(wp) :: w, inv_h, dif, west, east, south, north
+        real(wp) :: w, inv_h, west, east, south, north
         integer :: nx, ny, i1, i, j
 
         nx = size(f, 1)
@@ -566,8 +597,6 @@ contains
         i1 = merge(1, 2, periodic)
         w = merge(0.5_wp, 0.0_wp, second_order)
         inv_h = 1.0_wp / h
-        dif = diffusivity / h**2
-        call zero_edges(dfdt)
 
         !$omp parallel do default(shared) private(i, j, row, below, above, west, east, south, north) &
         !$omp& if(nx * ny > omp_threshold) schedule(static)
@@ -597,15 +626,15 @@ contains
                 east  = row(i) - row(i+1) + w * (row(i) - 2.0_wp * row(i+1) + row(i+2))
                 south = row(i) - f(i, j-1) + w * (row(i) - 2.0_wp * f(i, j-1) + below(i))
                 north = row(i) - f(i, j+1) + w * (row(i) - 2.0_wp * f(i, j+1) + above(i))
-                dfdt(i, j) = dif * (row(i-1) + row(i+1) + f(i, j-1) + f(i, j+1) - 4.0_wp * row(i)) &
-                    - inv_h * (max(vx(i, j), 0.0_wp) * west + max(-vx(i, j), 0.0_wp) * east &
-                             + max(vy(i, j), 0.0_wp) * south + max(-vy(i, j), 0.0_wp) * north)
+                dfdt(i, j) = dfdt(i, j) - inv_h * ( &
+                    max(vx(i, j), 0.0_wp) * west + max(-vx(i, j), 0.0_wp) * east &
+                  + max(vy(i, j), 0.0_wp) * south + max(-vy(i, j), 0.0_wp) * north)
             end do
             if (periodic) dfdt(nx, j) = dfdt(1, j)
         end do
         !$omp end parallel do
 
-    end subroutine transport
+    end subroutine add_advection
 
     ! -----------------------------------------------------------------------
     ! Multigrid solver for (laplacian - c) u = rhs

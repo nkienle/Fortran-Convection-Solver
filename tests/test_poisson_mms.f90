@@ -9,8 +9,8 @@ program test_poisson_mms
     call check_mms_variants()
     call check_laplace(5)
     call check_laplace(65)
-    call check_upwind_order(periodic=.false.)
-    call check_upwind_order(periodic=.true.)
+    call check_operator_order(periodic=.false.)
+    call check_operator_order(periodic=.true.)
     call check_thermal_bc()
     call check_timestep_limit()
     call check_time_order('euler', 1.0_wp)
@@ -128,9 +128,9 @@ contains
         call report(error < 1.0e-9_wp, text)
     end subroutine check_laplace
 
-    subroutine check_upwind_order(periodic)
+    subroutine check_operator_order(periodic)
         logical, intent(in) :: periodic
-        real(wp) :: e(2, 2), order(2), h, x, y
+        real(wp) :: e(3, 2), order(3), h, x, y
         real(wp), allocatable, dimension(:,:) :: vx, vy, f, exact, num
         integer :: k, n, s, i, j, i1
         character(len=100) :: text
@@ -153,15 +153,18 @@ contains
             ! skip the points next to a wall, where second order drops to first
             i1 = merge(1, 3, periodic)
             do s = 1, 2
-                call transport(vx, vy, f, h, 0.0_wp, s == 2, periodic, num)
+                num = 0.0_wp
+                call add_advection(vx, vy, f, h, s == 2, periodic, num)
                 e(s, k) = sqrt(sum((-num(i1:n+1-i1, 3:n-2) - exact(i1:n+1-i1, 3:n-2))**2) / real(n**2, wp))
             end do
+            call diffusion(f, h, 1.0_wp, periodic, num)
+            e(3, k) = sqrt(sum((num(i1:n+1-i1, 3:n-2) + 8.0_wp * pi**2 * f(i1:n+1-i1, 3:n-2))**2) / real(n**2, wp))
             deallocate(vx, vy, f, exact, num)
         end do
         order = log(e(:, 1) / e(:, 2)) / log(2.0_wp)
-        write(text, '(a,l1,a,2f7.3)') 'Upwind advection, periodic=', periodic, ': orders=', order
-        call report(order(1) > 0.9_wp .and. order(2) > 1.9_wp, text)
-    end subroutine check_upwind_order
+        write(text, '(a,l1,a,3f7.3)') 'Upwind advection and diffusion, periodic=', periodic, ': orders=', order
+        call report(order(1) > 0.9_wp .and. all(order(2:3) > 1.9_wp), text)
+    end subroutine check_operator_order
 
     subroutine check_thermal_bc()
         ! f has zero slope at both ends and is quadratic there, so insulated walls must reproduce it
