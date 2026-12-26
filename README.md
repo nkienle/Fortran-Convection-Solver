@@ -1,6 +1,8 @@
 # 2D Convection & Multigrid Solver (Fortran + OpenMP)
 
-A 2D incompressible flow solver in vorticity–streamfunction form, with a multigrid Poisson/Helmholtz solver, upwind advection, Euler/RK2/RK4 time stepping, optional implicit viscosity and simple OpenMP parallelization. This project is an expansion of a homework code base built throughout the ETH Zürich course "Numerical Modelling in Fortran" by Prof. Paul Tackley. Additions include higher-order methods, parallelism, tests and more general boundary conditions.
+A 2D incompressible flow solver in vorticity–streamfunction form, with a multigrid Poisson/Helmholtz solver, upwind advection, Euler/RK2/RK4 time stepping, optional implicit viscosity and simple OpenMP parallelization. 
+
+This project is an expansion of a homework code base built throughout the ETH Zürich course "Numerical Modelling in Fortran" by Prof. Paul Tackley. Additions include higher-order methods, parallelism, tests and more general boundary conditions.
 
 ![Temperature gif for free-slip Rayleigh-Benard](runs/rayleigh_benard_freeslip/temperature.gif)
 
@@ -32,6 +34,7 @@ The separate program `stokes_convection` uses the same module for infinite $Pr$,
 ├── runs/                           # Result plots and gifs for each test case                                
 ├── Summary.pdf                      # Equations, numerics, settings and results
 ├── scripts/diagnostics.py          # Prints Nusselt number and velocities for comparison
+├── scripts/scaling.py              # Times the parallel test case with 1, 2 and 4 threads
 └── scripts/plot.py                 # Plots fields, animates snapshots, plots Poisson convergence
 ```
 
@@ -70,7 +73,8 @@ Implicit viscosity (`viscous_scheme = 'implicit'`, for large $\nu$) needs `time_
 3. the order of the upwind schemes and of the time-stepping schemes,
 4. boundary conditions and the timestep limit,
 5. the growth rate of convection rolls against linear stability theory, with explicit and implicit viscosity,
-6. the side-heated and lid-driven cavities against published results.
+6. the side-heated and lid-driven cavities against published results,
+7. that 1 and 4 threads give the same fields.
 
 It also writes `mms_results.dat` for `scripts/plot.py mms`.
 
@@ -96,6 +100,18 @@ Each test case has its own input file in `configs/`, with the reference values a
 Nu is the Nusselt number. Velocities are taken on the centre lines of the box. Grids have 65 or 129 points across the height.
 
 The Poisson solver is second-order accurate and needs 7 V-cycles for a relative residual of 1e-10, from 17² to 257² points.
+
+### Parallel scaling
+
+`configs/parallel_scaling.nml` is a wide box at Ra = 1e7 on 1025 × 257 points (all other cases are too small to run in parallel). `python3 ../../scripts/scaling.py`, run from a folder in `runs/`, gives on an Apple M3 with 4 performance cores:
+
+| Threads | Time | Speed-up |
+|---|---|---|
+| 1 | 11.1 s | 1 |
+| 2 | 7.8 s | 1.4 |
+| 4 | 6.6 s | 1.7 |
+
+The fields are identical for all thread counts. The speed-up is limited by memory bandwidth: four separate single-thread runs of this case at the same time each take twice as long as one alone, so about 2 is the most this machine allows.
 
 ## References
 

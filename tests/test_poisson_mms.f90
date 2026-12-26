@@ -1,6 +1,7 @@
 program test_poisson_mms
     ! Checks the solver against exact solutions. Writes mms_results.dat for scripts/plot.py mms.
     use convection_solver
+    !$ use omp_lib, only: omp_set_num_threads
     implicit none
     logical :: all_passed = .true.
 
@@ -20,6 +21,8 @@ program test_poisson_mms
     call check_growth_rate(100.0_wp, 800.0_wp, 'implicit', 'euler')
     call check_heated_cavity()
     call check_lid_driven_cavity()
+    call check_threads('no_slip', 'explicit', 'rk2')
+    call check_threads('periodic_x', 'implicit', 'euler')
 
     if (.not. all_passed) error stop 'One or more checks FAILED.'
     write(*, '(a)') 'All checks PASSED.'
@@ -340,5 +343,33 @@ contains
         write(text, '(a,f7.4)') 'Lid-driven cavity, Re=100: vx=', vx
         call report(abs(vx / vx_ref - 1.0_wp) < 0.05_wp, text)
     end subroutine check_lid_driven_cavity
+
+    subroutine check_threads(bc_type, viscous_scheme, time_scheme)
+        ! 1 and 4 threads must give the same fields, on a grid large enough to run in parallel
+        character(len=*), intent(in) :: bc_type, viscous_scheme, time_scheme
+        type(ConvectionSolver2D) :: solver(2)
+        real(wp) :: error
+        integer :: k, n
+        character(len=100) :: text
+
+        do k = 1, 2
+            !$ call omp_set_num_threads(merge(1, 4, k == 1))
+            solver(k)%nx = 257
+            solver(k)%ny = 257
+            solver(k)%bc_type = bc_type
+            solver(k)%viscous_scheme = viscous_scheme
+            solver(k)%time_scheme = time_scheme
+            call solver(k)%initialize()
+            do n = 1, 20
+                call solver(k)%update_flow()
+                call solver(k)%update_timestep(0.0_wp)
+                call solver(k)%execute_timestep()
+            end do
+        end do
+        error = max(maxval(abs(solver(1)%T - solver(2)%T)), &
+            maxval(abs(solver(1)%W - solver(2)%W)) / maxval(abs(solver(1)%W)))
+        write(text, '(4a,es9.2)') '1 and 4 threads, ', bc_type, ', ', viscous_scheme // ': difference=', error
+        call report(error < 1.0e-12_wp, text)
+    end subroutine check_threads
 
 end program test_poisson_mms

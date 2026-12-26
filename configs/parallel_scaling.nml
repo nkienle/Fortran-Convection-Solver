@@ -1,0 +1,12 @@
+! Parallel test: start of convection in a wide box at high Ra, on a grid large enough to use several threads
+! scripts/scaling.py runs it with 1, 2 and 4 threads. The fields must be the same each time
+&inputs
+  bc_type          = 'free_slip'
+  nx               = 1025
+  ny               = 257
+  nu               = 1.0       ! Pr
+  buoyancy         = 1.0e7     ! Pr*Ra
+  total_time       = 0.0012
+  Tinit            = 'cosine'
+  log_every        = 20
+/
